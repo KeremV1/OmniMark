@@ -102,6 +102,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          # The updater key has no password, so this secret is not defined: an undefined secret
+          # expands to an empty string, which is the right password for this key.
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # Ad-hoc signature: Apple silicon refuses to run a completely unsigned app. This is not
           # a Developer ID signature, so Gatekeeper still warns (README explains how to open it).
