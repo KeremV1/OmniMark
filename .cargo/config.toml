@@ -1,0 +1,5 @@
+# Read by whisper-rs-sys, which passes GGML_* and CMAKE_* on to CMake.
+[env]
+# Build for every AVX2 processor, not for the one that compiles.
+GGML_NATIVE = "OFF"
+CMAKE_PROJECT_INCLUDE = { value = "crates/omnimark-audio/cmake/msvc-optimize.cmake", relative = true }

@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod assets;
+pub mod audio;
 pub mod cancel;
 pub mod detect;
 pub mod document;
