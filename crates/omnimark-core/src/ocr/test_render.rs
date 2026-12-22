@@ -68,8 +68,8 @@ pub(crate) fn render_text(text: &str, font_data: &[u8], px: f32) -> OcrImage {
                 if px >= 0 && py >= 0 && (px as u32) < width && (py as u32) < height {
                     let value = (255.0 * (1.0 - coverage.clamp(0.0, 1.0))) as u8;
                     let pixel = canvas.get_pixel_mut(px as u32, py as u32);
-                    for channel in 0..3 {
-                        pixel.0[channel] = pixel.0[channel].min(value);
+                    for channel in pixel.0.iter_mut().take(3) {
+                        *channel = (*channel).min(value);
                     }
                 }
             });
