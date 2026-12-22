@@ -3,7 +3,8 @@
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size, DownloadError};
+use omnimark_core::download::DownloadError;
+use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size};
 use omnimark_core::ocr::{availability, build_engine, select, Availability, EngineKind, OcrChoice};
 use omnimark_core::{CancelToken, ConvertOptions};
 use serde::Serialize;

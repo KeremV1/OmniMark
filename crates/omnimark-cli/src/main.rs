@@ -5,11 +5,11 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use omnimark_core::assets::{AssetSink, DirAssetSink, NullAssetSink};
-use omnimark_core::formats::{default_registry, pdfium_library_file_name, RegistryConfig};
-use omnimark_core::ocr::models::{
-    default_models_root, fetch_ocrs, ocrs_dir, ocrs_status, resolve_models_root, DownloadProgress,
-    MODELS_ENV,
+use omnimark_core::download::{
+    default_models_root, resolve_models_root, DownloadProgress, MODELS_ENV,
 };
+use omnimark_core::formats::{default_registry, pdfium_library_file_name, RegistryConfig};
+use omnimark_core::ocr::models::{fetch_ocrs, ocrs_dir, ocrs_status};
 use omnimark_core::ocr::{build_engine, EngineConfig, OcrChoice, OcrLanguage};
 use omnimark_core::output::{write_atomic, OutputAllocator};
 use omnimark_core::zip_output::{write_zip_file, ZipOutput};

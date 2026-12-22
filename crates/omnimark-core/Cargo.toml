@@ -10,7 +10,9 @@ license.workspace = true
 [features]
 default = []
 # ocrs engine (pure Rust, downloaded models) and the model download code.
-ocr = ["dep:ocrs", "dep:rten", "dep:ureq", "dep:dirs"]
+ocr = ["dep:ocrs", "dep:rten", "dep:ureq", "dep:dirs", "dep:fs4"]
+# Download code for the speech models; the engine itself is the `omnimark-audio` program.
+audio = ["dep:ureq", "dep:dirs", "dep:fs4"]
 # Windows.Media.Ocr engine; no effect on other platforms.
 ocr-windows = ["dep:windows"]
 
@@ -34,6 +36,7 @@ ocrs = { workspace = true, optional = true }
 rten = { workspace = true, optional = true }
 ureq = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
+fs4 = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, optional = true }

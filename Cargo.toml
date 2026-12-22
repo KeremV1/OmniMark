@@ -33,6 +33,7 @@ ocrs = { version = "0.13.1", default-features = false, features = ["onnx"] }
 rten = { version = "0.26.0", default-features = false, features = ["onnx_format"] }
 ureq = "3.4.2"
 dirs = "7.0.0"
+fs4 = "1.1.1"
 num_cpus = "1.17.0"
 symphonia = { version = "0.6.1", default-features = false, features = ["opt-simd", "aac", "alac", "flac", "mp3", "pcm", "adpcm", "vorbis", "isomp4", "ogg", "wav", "id3v1", "id3v2"] }
 whisper-rs = "0.16.0"
