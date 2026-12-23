@@ -11,7 +11,7 @@
   <a href="https://github.com/KeremV1/OmniMark/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/KeremV1/OmniMark?label=download&style=flat-square&color=4F46E5"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5A5F6E?style=flat-square">
   <img alt="UI languages" src="https://img.shields.io/badge/UI-7%20languages-0E7490?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-487%20passing-15803D?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-488%20passing-15803D?style=flat-square">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4F46E5?style=flat-square"></a>
 </p>
 
