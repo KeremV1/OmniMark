@@ -4,7 +4,7 @@
 
 <p align="center">
   <b>Turn any file into Markdown.</b><br>
-  PDF, Word, Excel, PowerPoint, HTML, images, ZIP archives and more. A light, fast, private desktop app for Windows, macOS and Linux.
+  PDF, Word, Excel, PowerPoint, HTML, images, audio, ZIP archives and more. A light, fast, private desktop app for Windows, macOS and Linux.
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 
 # OmniMark
 
-**OmniMark** converts documents, spreadsheets, slides, web pages, images and ZIP archives into clean Markdown (`.md`). Everything runs on your computer and no file is ever uploaded. It is written in Rust with a Tauri 2 shell, so it opens fast, the installer is about 7 MB and it idles at about 70 MB of memory.
+**OmniMark** converts documents, spreadsheets, slides, web pages, images, audio recordings and ZIP archives into clean Markdown (`.md`). Everything runs on your computer and no file is ever uploaded. It is written in Rust with a Tauri 2 shell, so it opens fast, the installer is about 7 MB and it idles at about 70 MB of memory.
 
 > **Beta (v0.2.1).** OmniMark is usable today and we are looking for feedback. The installers are not code-signed yet, so your system will show a warning the first time; see [Installation](#installation). Please [open an issue](https://github.com/KeremV1/OmniMark/issues/new/choose) for bugs, wrong output or ideas.
 
@@ -41,7 +41,8 @@ The app checks for new versions at startup and offers to install them; nothing i
 - **One drop zone for everything:** drop files, folders or ZIP archives, convert them in parallel and preview the result.
 - **Faithful output:** headings, lists, tables, links, equations (LaTeX), slide notes, chart data, one table per sheet. Behaviour follows Microsoft [MarkItDown](https://github.com/microsoft/markitdown) and is checked with golden tests.
 - **Optional OCR:** reads the text in images, scanned PDF pages and pictures inside Office files. Off by default, one switch to turn it on.
-- **Private:** conversion is fully local. The only network requests are the optional update check and, if you use OCR on macOS/Linux, a one-time model download.
+- **Optional audio transcription:** turns the speech in recordings into text on your computer, after a one-time model download.
+- **Private:** conversion is fully local. The only network requests are the optional update check and the model downloads you start yourself (for audio, and for OCR where the system has none built in).
 - **Light:** ≈7 MB installer, ≈70 MB of memory when idle.
 - **7 interface languages:** English, Türkçe, Русский, Deutsch, Español, Français, Português (Brasil). OmniMark follows your system language and falls back to English; you can change it in Settings.
 
@@ -56,9 +57,10 @@ The app checks for new versions at startup and offers to install them; nothing i
 | HTML | `.html`, `.htm` | Page content; scripts and styles removed |
 | Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif`, `.tiff` | EXIF/XMP metadata, optional OCR |
 | Text | `.txt`, `.md`, `.markdown`, `.json`, `.jsonl`, `.csv` | Plain text; JSON as a code block; CSV as a Markdown table |
-| ZIP | `.zip` | Every supported file inside. Output as a folder with the same structure (default), one combined `.md`, or a `.zip` of Markdown files |
+| Audio | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg` (Vorbis) | Title, artist and album from the file's tags, then the spoken text in paragraphs; in recordings of 5 minutes or more, each paragraph starts with its time |
+| ZIP | `.zip` | Every supported file inside, except audio. Output as a folder with the same structure (default), one combined `.md`, or a `.zip` of Markdown files |
 
-Audio transcription is in development for version 0.3 and is not available yet.
+Not supported: Opus audio (used by WhatsApp and Telegram voice messages), video files, and audio inside ZIP archives.
 
 ## Installation
 
@@ -89,6 +91,21 @@ OCR is optional and off by default. When you turn it on, OmniMark picks the engi
 
 Recognized text is placed between `*[Image OCR]` and `[End OCR]*` in the output. The ocrs models are published by the ocrs project under CC BY-SA 4.0 and are downloaded from it at run time; they are not part of the OmniMark installers.
 
+## Audio transcription
+
+Transcription needs a speech model, which is not part of the installer. When you add an audio file and have no model yet, its row shows **Choose model**: pick one of the two and click **Download**. Nothing is downloaded before that, and afterwards transcription works offline.
+
+| Model | Download | Good for |
+| --- | --- | --- |
+| Standard | 190 MB | Gives quick results and takes up little space; ideal for English and Spanish |
+| Advanced | 574 MB | The most detailed results in every language; takes longer on long recordings |
+
+You can download, switch or delete models in **Settings > Audio**. OmniMark detects the spoken language by itself, one language per recording. As with any speech recognition, check names, numbers and important passages against the recording.
+
+Transcription runs on the processor, not the graphics card. On Intel and AMD computers it needs AVX2 support, which some older and low-cost processors lack; everything else in OmniMark works without it.
+
+The models are [OpenAI Whisper](https://github.com/openai/whisper) in the [whisper.cpp](https://github.com/ggml-org/whisper.cpp) format (MIT) and are downloaded from [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp).
+
 ## Command line
 
 The repository also contains a command-line tool built on the same core:
@@ -100,12 +117,23 @@ cargo run -p omnimark-cli -- convert archive.zip --zip-output folder -o out   # 
 cargo run -p omnimark-cli -- models fetch ocrs
 ```
 
+For audio files, build the speech engine once and download a model:
+
+```sh
+cargo build -p omnimark-audio
+cargo run -p omnimark-cli -- models fetch whisper-standard                    # or whisper-advanced
+cargo run -p omnimark-cli -- convert talk.mp3 --audio-model standard -o out   # standard | advanced
+```
+
+The speech engine needs CMake and libclang; see [Building from source](#building-from-source).
+
 ## Building from source
 
-Requirements: Rust 1.90+ (MSVC toolchain on Windows, plus Visual Studio 2022 Build Tools with the C++ workload), Node.js 20+, and on Linux the WebKitGTK 4.1 development packages.
+Requirements: Rust 1.90+ (MSVC toolchain on Windows, plus Visual Studio 2022 Build Tools with the C++ workload), Node.js 20+, CMake and libclang (part of LLVM) for the speech engine, and on Linux the WebKitGTK 4.1 development packages.
 
 ```sh
 scripts/fetch-pdfium.ps1          # Windows; macOS/Linux: bash scripts/fetch-pdfium.sh
+scripts/build-audio-helper.ps1    # Windows; macOS/Linux: bash scripts/build-audio-helper.sh
 npm ci
 npm run tauri dev                 # run the app in development mode
 npm run tauri build               # build an installer for your system
@@ -113,15 +141,15 @@ cargo test --workspace            # Rust tests, including golden tests
 npm test                          # UI tests
 ```
 
-`fetch-pdfium` downloads a pinned, SHA-256-verified [pdfium](https://github.com/bblanchon/pdfium-binaries) build into `vendor/pdfium`; the desktop app does not build without it. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+`fetch-pdfium` downloads a pinned, SHA-256-verified [pdfium](https://github.com/bblanchon/pdfium-binaries) build into `vendor/pdfium`. `build-audio-helper` compiles the speech engine into `src-tauri/binaries`. Run both before the first build: the desktop app (`src-tauri`) does not build without them. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ## Roadmap
 
 | Version | Scope | Status |
 | --- | --- | --- |
 | 0.1 | Core converters and desktop app: PDF, Word, Excel, PowerPoint, HTML, CSV, text, JSON | ✅ |
-| 0.2 (this beta) | Image metadata and OCR, ZIP archives, 7 interface languages, automatic updates, installers for all platforms | ✅ |
-| 0.3 | Audio transcription on your own computer: an optional module with two speech models, Standard and Advanced, downloaded only when you choose one | In progress |
+| 0.2 | Image metadata and OCR, ZIP archives, 7 interface languages, automatic updates, installers for all platforms | ✅ |
+| 0.3 (this beta) | Audio transcription on your own computer: an optional module with two speech models, Standard and Advanced, downloaded only when you choose one | ✅ |
 | 0.4 | Hardening: damaged and very large files, edge cases | Planned |
 | 0.5 | Performance: speed and memory use | Planned |
 | 1.0 | Signed installers for Windows and macOS | Planned |
