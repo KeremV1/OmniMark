@@ -1,8 +1,9 @@
 import { getLang, type MessageKey, t, warningsLabel, zipSummaryLabel } from '../i18n';
 import { formatBytes } from '../platform';
-import { needsModel, previewable, type QueueItem, selectionState, startablePaths, visibleItems } from '../queue';
+import { hasDetails, needsModel, previewable, type QueueItem, selectionState, startablePaths, visibleItems } from '../queue';
 import type { Actions, View } from './context';
 import { h, icons, keepFocus, setText, svg, toggleAttr } from './dom';
+import { errorText } from './errors';
 
 export interface List {
   el: HTMLElement;
@@ -113,7 +114,7 @@ export function createList(actions: Actions): List {
       else if (it?.status === 'done') {
         if (previewable(it)) actions.openPreview(it.path);
         else if (it.output) actions.reveal(it.output);
-      } else if (it?.status === 'failed') actions.showDetails(it.path);
+      } else if (it && hasDetails(it)) actions.showDetails(it.path);
     });
     const more = h(
       'button',
@@ -165,7 +166,7 @@ export function createList(actions: Actions): List {
     renderStatus(row, item, waitsForModel);
 
     const doneKey = previewable(item) ? 'action.preview' : 'action.reveal';
-    const primaryKey = waitsForModel ? 'action.chooseModel' : item.status === 'done' ? doneKey : item.status === 'failed' ? 'action.details' : null;
+    const primaryKey = waitsForModel ? 'action.chooseModel' : item.status === 'done' ? doneKey : hasDetails(item) ? 'action.details' : null;
     keepFocus(row.el, () => (row.primary.hidden = primaryKey === null), [row.more]);
     if (primaryKey) setText(row.primary, t(primaryKey));
   }
@@ -216,7 +217,11 @@ export function createList(actions: Actions): List {
         row.status.replaceChildren(h('span', { class: 'muted' }, t('status.cancelled')));
         break;
       case 'unsupported':
-        row.status.replaceChildren(h('span', { class: 'muted' }, t('status.unsupported')));
+        row.status.replaceChildren(h('span', { class: 'muted state-short' }, t('status.unsupported')));
+        if (item.error) {
+          const reason = errorText(item.error);
+          row.status.append(h('span', { class: 'muted reason', title: reason }, reason));
+        }
         break;
       case 'done':
         row.status.replaceChildren(h('span', { class: 'state state-done' }, svg(icons.check, 'state-icon'), t('status.done')));

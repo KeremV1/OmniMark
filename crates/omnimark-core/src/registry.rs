@@ -158,6 +158,10 @@ impl Registry {
             },
             ctx,
         )
+        .map_err(|error| match error {
+            ConvertError::Unsupported => detect::refusal(path, &head),
+            error => error,
+        })
     }
 }
 

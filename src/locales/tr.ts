@@ -47,6 +47,8 @@ const tr: Messages = {
   'settings.license': 'MIT Lisansı',
   'notice.truncated': 'Çok fazla dosya seçildi; yalnızca ilk {n} dosya eklendi.',
   'error.unsupported': 'Bu dosya türü desteklenmiyor.',
+  'error.unsupportedAudio': 'Bu ses biçimi desteklenmiyor. Önce dosyayı MP3 veya M4A biçimine dönüştürün.',
+  'error.unsupportedOpus': 'Opus sesi (WhatsApp ve Telegram sesli mesajları) desteklenmiyor. Önce dosyayı MP3 veya M4A biçimine dönüştürün.',
   'error.corrupt': 'Dosya bozuk veya okunamıyor.',
   'error.encrypted': 'Dosya parola korumalı.',
   'error.tooLarge': 'Dosya çok büyük.',

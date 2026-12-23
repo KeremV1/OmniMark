@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hasDetails,
   addEntries,
   applyEvent,
   beginBatch,
@@ -185,6 +186,18 @@ describe('audio rows', () => {
     let s = beginBatch(setAudioReady(mixed(), true), ['/talk.mp3']);
     s = setAudioReady(applyEvent(s, { event: 'fileCancelled', data: { path: '/talk.mp3' } }), false);
     expect(needsModel(s, s.items[0]!)).toBe(true);
+  });
+
+  it('that are unsupported keep the reason for the details', () => {
+    const error = { kind: 'unsupportedOpus' as const, message: 'Opus audio is not supported' };
+    const s = addEntries(emptyQueue(), [
+      { ...audio, supported: false, error },
+      { ...audio, path: '/x.xyz', supported: false, error: null },
+    ]);
+    expect(s.items.map((i) => [i.status, i.error, hasDetails(i)])).toEqual([
+      ['unsupported', error, true],
+      ['unsupported', undefined, false],
+    ]);
   });
 
   it('that are unsupported never ask for a model', () => {

@@ -47,6 +47,8 @@ const ru: Messages = {
   'settings.license': 'Лицензия MIT',
   'notice.truncated': 'Выбрано слишком много файлов; добавлены только первые {n}.',
   'error.unsupported': 'Этот тип файла не поддерживается.',
+  'error.unsupportedAudio': 'Этот формат аудио не поддерживается. Сначала преобразуйте файл в MP3 или M4A.',
+  'error.unsupportedOpus': 'Аудио в формате Opus (голосовые сообщения WhatsApp и Telegram) не поддерживается. Сначала преобразуйте файл в MP3 или M4A.',
   'error.corrupt': 'Файл повреждён или не читается.',
   'error.encrypted': 'Файл защищён паролем.',
   'error.tooLarge': 'Файл слишком большой.',

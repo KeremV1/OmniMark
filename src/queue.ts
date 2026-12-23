@@ -45,6 +45,7 @@ export function addEntries(state: QueueState, entries: FileEntry[]): QueueState 
       selected: e.supported,
       progress: 0,
       warnings: [],
+      error: e.error ?? undefined,
     });
   }
   return { ...state, items: [...state.items, ...added] };
@@ -172,6 +173,11 @@ export function applyEvent(state: QueueState, event: ConvertEvent): QueueState {
 /** A finished item whose output is one Markdown file (everything except a folder or zip result). */
 export function previewable(item: QueueItem): boolean {
   return item.status === 'done' && !!item.output && (!item.zip || item.zip.mode === 'single');
+}
+
+/** The details dialog has more to say about this item than its row. */
+export function hasDetails(item: QueueItem): boolean {
+  return item.error !== undefined;
 }
 
 export function counts(state: QueueState): { all: number; done: number; failed: number; pending: number } {

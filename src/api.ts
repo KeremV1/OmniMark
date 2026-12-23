@@ -19,6 +19,8 @@ export type FileKind =
 /** Error kinds from the core (`ErrorKind`) plus the app-level ones (`AppError`). */
 export type ErrorKind =
   | 'unsupported'
+  | 'unsupportedAudio'
+  | 'unsupportedOpus'
   | 'corrupt'
   | 'encrypted'
   | 'tooLarge'
@@ -45,6 +47,8 @@ export interface FileEntry {
   kind: FileKind;
   size: number;
   supported: boolean;
+  /** Why it is not supported, where there is more to say than that. */
+  error?: AppError | null;
 }
 
 export type SettingsLanguage = 'auto' | 'en' | 'tr' | 'ru' | 'de' | 'es' | 'fr' | 'pt-BR';

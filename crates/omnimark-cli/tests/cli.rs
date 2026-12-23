@@ -281,6 +281,28 @@ fn audio_without_a_model_names_the_command_and_other_files_convert() {
     );
 }
 
+#[test]
+fn an_opus_file_is_refused_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let voice = dir.path().join("voice.ogg");
+    let opus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
+    std::fs::copy(opus, &voice).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnimark"))
+        .args(["convert", "--stdout"])
+        .arg(&voice)
+        .arg("--models-dir")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Opus audio (WhatsApp and Telegram voice messages) is not supported"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("MP3 or M4A"), "{stderr}");
+}
+
 /// A stand-in for the speech helper: a script that waits for the request and sends `replies`.
 fn fake_helper(dir: &Path, replies: &[&str]) -> std::path::PathBuf {
     #[cfg(windows)]

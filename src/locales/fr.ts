@@ -47,6 +47,8 @@ const fr: Messages = {
   'settings.license': 'Licence MIT',
   'notice.truncated': 'Trop de fichiers sélectionnés ; seuls les {n} premiers ont été ajoutés.',
   'error.unsupported': 'Ce type de fichier n’est pas pris en charge.',
+  'error.unsupportedAudio': 'Ce format audio n’est pas pris en charge. Convertissez d’abord le fichier en MP3 ou M4A.',
+  'error.unsupportedOpus': 'L’audio Opus (messages vocaux WhatsApp et Telegram) n’est pas pris en charge. Convertissez d’abord le fichier en MP3 ou M4A.',
   'error.corrupt': 'Le fichier est corrompu ou illisible.',
   'error.encrypted': 'Le fichier est protégé par un mot de passe.',
   'error.tooLarge': 'Le fichier est trop volumineux.',

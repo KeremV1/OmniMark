@@ -1,6 +1,7 @@
 //! Speech in audio files. The transcriber hears the text; this module lays it out as Markdown.
 
 use crate::audio::{AudioError, AudioErrorKind, Segment, Transcript};
+use crate::detect::is_ogg_opus;
 use crate::error::{ConvertError, Result};
 use crate::registry::{ConvertContext, Converter};
 use crate::{Document, FileInfo, Input};
@@ -53,7 +54,12 @@ impl Converter for AudioConverter {
         let transcript = audio
             .transcriber
             .transcribe(&input.path, ctx.cancel, ctx.progress)
-            .map_err(convert_error)?;
+            .map_err(|error| match convert_error(error) {
+                ConvertError::UnsupportedAudio if is_ogg_opus(&input.bytes) => {
+                    ConvertError::UnsupportedOpus
+                }
+                error => error,
+            })?;
         let stem = input
             .path
             .file_stem()
@@ -68,7 +74,7 @@ fn convert_error(error: AudioError) -> ConvertError {
         return ConvertError::Cancelled;
     };
     match kind {
-        AudioErrorKind::UnsupportedFormat => ConvertError::Unsupported,
+        AudioErrorKind::UnsupportedFormat => ConvertError::UnsupportedAudio,
         AudioErrorKind::Corrupt => ConvertError::Corrupt(message),
         AudioErrorKind::Io => ConvertError::Io(std::io::Error::other(message)),
         AudioErrorKind::Model => ConvertError::ModelUnusable(message),
@@ -422,12 +428,34 @@ mod tests {
     }
 
     #[test]
+    fn an_opus_stream_only_the_engine_notices_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("voice.ogg");
+        // Another stream comes first, so the type of the file does not say Opus.
+        let mut bytes = b"OggS".to_vec();
+        bytes.resize(200, 0);
+        bytes.extend_from_slice(b"OpusHead");
+        std::fs::write(&path, bytes).unwrap();
+        let refused = || Fake(Err(AudioError::new(AudioErrorKind::UnsupportedFormat, "x")));
+        let error = convert(path, Some(refused()), 1_000).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnsupportedOpus);
+        // The converter for documents gives the same reason (a real Opus file never reaches the engine).
+        let opus =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
+        let error = convert(opus, None, 1_000_000).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnsupportedOpus);
+    }
+
+    #[test]
     fn engine_errors_keep_their_meaning_and_never_fall_back_to_text() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("not-audio.wav");
         std::fs::write(&path, "just text").unwrap();
         for (kind, expected) in [
-            (AudioErrorKind::UnsupportedFormat, ErrorKind::Unsupported),
+            (
+                AudioErrorKind::UnsupportedFormat,
+                ErrorKind::UnsupportedAudio,
+            ),
             (AudioErrorKind::Corrupt, ErrorKind::Corrupt),
             (AudioErrorKind::Io, ErrorKind::Io),
             (AudioErrorKind::Model, ErrorKind::ModelUnusable),

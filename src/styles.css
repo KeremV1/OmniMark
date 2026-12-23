@@ -510,7 +510,8 @@ kbd {
 }
 
 /* In a narrow cell the text after it gets shorter first. */
-.cell-status > .state-done {
+.cell-status > .state-done,
+.cell-status > .state-short {
   flex: none;
 }
 

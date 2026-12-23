@@ -23,7 +23,7 @@ export function openDetailsDialog(item: QueueItem): HTMLDialogElement {
       'form',
       { method: 'dialog', class: 'details' },
       h('h2', { class: 'dialog-title', id: 'details-title' }, item.name),
-      h('p', { class: item.status === 'failed' ? 'details-summary is-failed' : 'details-summary' }, summary),
+      h('p', { class: item.error ? 'details-summary is-failed' : 'details-summary' }, summary),
       h('dl', { class: 'details-list' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
       h('h3', { class: 'details-sub' }, t('details.warnings')),
       warnings,

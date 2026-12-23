@@ -46,6 +46,8 @@ export const en = {
   'settings.license': 'MIT License',
   'notice.truncated': 'Too many files selected; only the first {n} were added.',
   'error.unsupported': 'This file type is not supported.',
+  'error.unsupportedAudio': 'This audio format is not supported. Convert the file to MP3 or M4A first.',
+  'error.unsupportedOpus': 'Opus audio (WhatsApp and Telegram voice messages) is not supported. Convert the file to MP3 or M4A first.',
   'error.corrupt': 'The file is corrupt or unreadable.',
   'error.encrypted': 'The file is password protected.',
   'error.tooLarge': 'The file is too large.',
