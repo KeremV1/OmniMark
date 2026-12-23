@@ -16,7 +16,7 @@ default = ["ocr-windows"]
 ocr-windows = ["omnimark-core/ocr-windows"]
 
 [dependencies]
-omnimark-core = { path = "../omnimark-core", features = ["ocr"] }
+omnimark-core = { path = "../omnimark-core", features = ["ocr", "audio"] }
 clap.workspace = true
 
 

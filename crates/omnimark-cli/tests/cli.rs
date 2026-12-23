@@ -98,7 +98,8 @@ fn models_list_reports_missing_files() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("text-detection.onnx") && stdout.contains("text-recognition.onnx"));
-    assert_eq!(stdout.matches("missing").count(), 2, "{stdout}");
+    assert_eq!(stdout.matches("missing").count(), 4, "{stdout}");
+    assert!(stdout.contains("whisper-standard") && stdout.contains("whisper-advanced"));
     assert!(!stdout.contains("tesseract"), "{stdout}");
 }
 
@@ -230,4 +231,35 @@ beta"
         .unwrap();
     assert!(String::from_utf8_lossy(&printed.stdout)
         .starts_with("Content from the zip file `pack.zip`:"));
+}
+
+#[test]
+fn audio_without_a_model_names_the_command_and_other_files_convert() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("note.txt");
+    std::fs::write(&note, "hello").unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnimark"))
+            .arg("convert")
+            .arg(fixture("test.mp3"))
+            .arg(&note)
+            .arg("--out")
+            .arg(dir.path().join("out"))
+            .arg("--models-dir")
+            .arg(dir.path())
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("models fetch whisper-standard"), "{stderr}");
+    assert!(dir.path().join("out/note.md").exists());
+    assert!(!dir.path().join("out/test.md").exists());
+
+    let output = run(&["--audio-model", "advanced"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("models fetch whisper-advanced"), "{stderr}");
 }
