@@ -3,15 +3,17 @@
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use omnimark_core::download::DownloadError;
+use omnimark_core::audio::models::{choose_model, AudioModel};
+use omnimark_core::download::{DownloadError, DownloadProgress};
 use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size};
 use omnimark_core::ocr::{availability, build_engine, select, Availability, EngineKind, OcrChoice};
-use omnimark_core::{CancelToken, ConvertOptions};
+use omnimark_core::{CancelToken, ConvertError, ConvertOptions};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::audio::{batch_options, AudioStatus};
 use crate::error::AppError;
 use crate::inspect::{inspect, InspectResult};
 use crate::jobs::{run_batch, BatchRequest, ConvertEvent};
@@ -59,6 +61,7 @@ impl Drop for RunningGuard<'_> {
 pub async fn convert(
     state: State<'_, AppState>,
     files: Vec<PathBuf>,
+    no_speech_text: String,
     on_event: Channel<ConvertEvent>,
 ) -> Result<(), AppError> {
     let cancel = CancelToken::new();
@@ -77,6 +80,7 @@ pub async fn convert(
     tauri::async_runtime::spawn_blocking(move || {
         let mut options = ConvertOptions {
             extract_images: settings.extract_images,
+            audio: batch_options(&models_root, settings.audio.model, no_speech_text),
             ..ConvertOptions::default()
         };
         let mut ocr_warning = None;
@@ -410,12 +414,33 @@ pub fn set_settings(
     state: State<'_, AppState>,
     settings: Settings,
 ) -> Result<Settings, AppError> {
-    let settings = settings.sanitized(&state.default_output_dir);
-    settings.save(&state.settings_path)?;
+    let settings = store_settings(&state, settings)?;
     app.asset_protocol_scope()
         .allow_directory(&settings.output_dir, true)?;
-    *lock(&state.settings) = settings.clone();
     Ok(settings)
+}
+
+/// Changes the settings on disk and in memory. The lock is held throughout, so commands that
+/// change different fields cannot undo each other.
+fn update_settings(
+    state: &AppState,
+    change: impl FnOnce(&mut Settings),
+) -> std::io::Result<Settings> {
+    let mut stored = lock(&state.settings);
+    let mut settings = stored.clone();
+    change(&mut settings);
+    settings.save(&state.settings_path)?;
+    *stored = settings.clone();
+    Ok(settings)
+}
+
+/// The settings dialog holds an older copy of `audio`, so the stored one stays.
+fn store_settings(state: &AppState, incoming: Settings) -> std::io::Result<Settings> {
+    let incoming = incoming.sanitized(&state.default_output_dir);
+    update_settings(state, |settings| {
+        let audio = settings.audio.clone();
+        *settings = Settings { audio, ..incoming };
+    })
 }
 
 /// What the settings dialog needs to know about OCR.
@@ -447,6 +472,24 @@ impl OcrStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DownloadErrorKind {
+    Network,
+    DiskSpace,
+    Other,
+}
+
+impl From<&DownloadError> for DownloadErrorKind {
+    fn from(error: &DownloadError) -> Self {
+        match error {
+            DownloadError::Network(_) => Self::Network,
+            DownloadError::DiskSpace { .. } => Self::DiskSpace,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     rename_all = "camelCase",
@@ -455,9 +498,18 @@ impl OcrStatus {
     content = "data"
 )]
 pub enum DownloadEvent {
-    Progress { downloaded: u64, total: u64 },
+    Progress {
+        downloaded: u64,
+        total: u64,
+    },
     Finished,
-    Failed { message: String },
+    Failed {
+        kind: DownloadErrorKind,
+        message: String,
+        /// The free space the download asks for; only with `diskSpace`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        needed_bytes: Option<u64>,
+    },
     Cancelled,
 }
 
@@ -489,19 +541,28 @@ fn download_outcome(result: Result<(), DownloadError>) -> DownloadEvent {
         Ok(()) => DownloadEvent::Finished,
         Err(DownloadError::Cancelled) => DownloadEvent::Cancelled,
         Err(e) => DownloadEvent::Failed {
+            kind: (&e).into(),
             message: e.to_string(),
+            needed_bytes: match e {
+                DownloadError::DiskSpace { needed, .. } => Some(needed),
+                _ => None,
+            },
         },
     }
 }
 
-/// Downloads the ocrs models. The download runs on its own thread; this command returns as
-/// soon as the user cancels, without joining it: ureq cannot interrupt a blocked read, so the
-/// thread may need until the body timeout to notice. It then deletes its own `.part` file
-/// (unique per download), so a new download started meanwhile may safely run concurrently.
-#[tauri::command]
-pub async fn download_ocr_models(
-    state: State<'_, AppState>,
+/// Runs `fetch` as the one download of the app and reports it through `on_event`; `on_success`
+/// runs before the `Finished` event. The download runs on its own thread; this function returns
+/// as soon as the user cancels, without joining it: the thread may still be writing a large file
+/// out. It then deletes its own `.part` file (unique per download), so a new download started
+/// meanwhile may safely run concurrently.
+async fn download(
+    state: &AppState,
     on_event: Channel<DownloadEvent>,
+    fetch: impl FnOnce(&Path, &CancelToken, &dyn Fn(DownloadProgress)) -> Result<(), DownloadError>
+        + Send
+        + 'static,
+    on_success: impl FnOnce() + Send,
 ) -> Result<(), AppError> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc::RecvTimeoutError;
@@ -510,11 +571,11 @@ pub async fn download_ocr_models(
     {
         let mut downloading = lock(&state.downloading);
         if downloading.is_some() {
-            return Err(AppError::Busy);
+            return Err(AppError::DownloadBusy);
         }
         *downloading = Some(cancel.clone());
     }
-    let _guard = DownloadGuard(&state);
+    let guard = DownloadGuard(state);
 
     let models_root = state.models_root.clone();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -522,7 +583,7 @@ pub async fn download_ocr_models(
     let worker_events = on_event.clone();
     std::thread::spawn(move || {
         let last_percent = AtomicU64::new(u64::MAX);
-        let result = fetch_ocrs(&models_root, &worker_cancel, &|p| {
+        let result = fetch(&models_root, &worker_cancel, &|p| {
             let percent = (p.downloaded * 100).checked_div(p.total).unwrap_or(0);
             let changed = last_percent.swap(percent, Ordering::Relaxed) != percent;
             if changed && !worker_cancel.is_cancelled() {
@@ -537,20 +598,51 @@ pub async fn download_ocr_models(
 
     let outcome = tauri::async_runtime::spawn_blocking(move || loop {
         match rx.recv_timeout(std::time::Duration::from_millis(100)) {
-            Ok(result) => break Some(download_outcome(result)),
-            Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => break None,
+            Ok(result) => break download_outcome(result),
+            Err(RecvTimeoutError::Timeout) if cancel.is_cancelled() => {
+                break DownloadEvent::Cancelled
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
-                break Some(DownloadEvent::Failed {
+                break DownloadEvent::Failed {
+                    kind: DownloadErrorKind::Other,
                     message: "the download stopped unexpectedly".into(),
-                })
+                    needed_bytes: None,
+                }
             }
         }
     })
     .await
     .map_err(|e| AppError::Tauri(e.to_string()))?;
-    let _ = on_event.send(outcome.unwrap_or(DownloadEvent::Cancelled));
+    if outcome == DownloadEvent::Finished {
+        on_success();
+    }
+    // The slot is free by the time the frontend hears about the end.
+    drop(guard);
+    let _ = on_event.send(outcome);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn download_ocr_models(
+    state: State<'_, AppState>,
+    on_event: Channel<DownloadEvent>,
+) -> Result<(), AppError> {
+    download(&state, on_event, fetch_ocrs, || {}).await
+}
+
+/// Downloads a speech model and makes it the one in use.
+#[tauri::command]
+pub async fn download_audio_model(
+    state: State<'_, AppState>,
+    model: AudioModel,
+    on_event: Channel<DownloadEvent>,
+) -> Result<(), AppError> {
+    let fetch = move |root: &Path, cancel: &CancelToken, progress: &dyn Fn(DownloadProgress)| {
+        model.fetch(root, cancel, progress)
+    };
+    let done = || remember_model(&state, |_| Some(model));
+    download(&state, on_event, fetch, done).await
 }
 
 #[tauri::command]
@@ -560,9 +652,71 @@ pub fn cancel_download(state: State<'_, AppState>) {
     }
 }
 
+fn speech_models(state: &AppState) -> AudioStatus {
+    AudioStatus::new(&state.models_root, current_settings(state).audio.model)
+}
+
+/// Stores the choice of `pick`, which gets the current one. A failed save is only logged: the
+/// choice holds until the app closes, and an installed model is found without it.
+fn remember_model(state: &AppState, pick: impl Fn(Option<AudioModel>) -> Option<AudioModel>) {
+    let change = |settings: &mut Settings| settings.audio.model = pick(settings.audio.model);
+    if let Err(e) = update_settings(state, change) {
+        log::warn!("the speech model choice could not be saved: {e}");
+        change(&mut lock(&state.settings));
+    }
+}
+
+fn choose_audio_model(state: &AppState, model: AudioModel) -> Result<AudioStatus, AppError> {
+    if !model.is_installed(&state.models_root) {
+        return Err(ConvertError::ModelRequired.into());
+    }
+    update_settings(state, |settings| settings.audio.model = Some(model))?;
+    Ok(speech_models(state))
+}
+
+/// Both slots stay locked to the end, so no conversion or download starts in the middle.
+fn remove_audio_model(state: &AppState, model: AudioModel) -> Result<AudioStatus, AppError> {
+    let running = lock(&state.running);
+    if running.is_some() {
+        return Err(AppError::Busy);
+    }
+    let downloading = lock(&state.downloading);
+    if downloading.is_some() {
+        return Err(AppError::DownloadBusy);
+    }
+    model.delete(&state.models_root)?;
+    remember_model(state, |current| choose_model(&state.models_root, current));
+    Ok(speech_models(state))
+}
+
+// These touch the disk, so they stay off the UI thread.
+
+#[tauri::command(async)]
+pub fn audio_status(state: State<'_, AppState>) -> AudioStatus {
+    speech_models(&state)
+}
+
+#[tauri::command(async)]
+pub fn set_audio_model(
+    state: State<'_, AppState>,
+    model: AudioModel,
+) -> Result<AudioStatus, AppError> {
+    choose_audio_model(&state, model)
+}
+
+#[tauri::command(async)]
+pub fn delete_audio_model(
+    state: State<'_, AppState>,
+    model: AudioModel,
+) -> Result<AudioStatus, AppError> {
+    remove_audio_model(&state, model)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::tests::install;
+    use std::sync::Mutex;
 
     #[test]
     fn download_events_serialize_like_convert_events() {
@@ -578,6 +732,245 @@ mod tests {
             serde_json::to_value(DownloadEvent::Finished).unwrap(),
             serde_json::json!({"event": "finished"})
         );
+        assert_eq!(
+            json(download_outcome(Err(DownloadError::DiskSpace {
+                needed: 2,
+                available: 1
+            }))),
+            serde_json::json!({"event": "failed", "data": {
+                "kind": "diskSpace",
+                "message": "not enough disk space: 2 bytes needed, 1 available",
+                "neededBytes": 2,
+            }})
+        );
+        assert_eq!(
+            json(download_outcome(Err(DownloadError::Network("x".into())))),
+            serde_json::json!({"event": "failed", "data": {
+                "kind": "network",
+                "message": "download failed: x",
+            }})
+        );
+    }
+
+    fn state(dir: &Path) -> AppState {
+        AppState {
+            registry: std::sync::Arc::new(omnimark_core::Registry::new()),
+            settings: Mutex::new(Settings::defaults(dir)),
+            settings_path: dir.join("settings.json"),
+            default_output_dir: dir.to_path_buf(),
+            running: Mutex::new(None),
+            models_root: dir.join("models"),
+            downloading: Mutex::new(None),
+        }
+    }
+
+    /// The settings as the next start of the app would read them.
+    fn stored(state: &AppState) -> Settings {
+        Settings::load(&state.settings_path, &state.default_output_dir)
+    }
+
+    fn json(value: impl Serialize) -> serde_json::Value {
+        serde_json::to_value(value).unwrap()
+    }
+
+    #[test]
+    fn incoming_settings_cannot_change_the_speech_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        lock(&state.settings).audio.model = Some(AudioModel::Standard);
+        for model in [None, Some(AudioModel::Advanced)] {
+            let mut incoming = Settings::defaults(dir.path());
+            incoming.workers = 99;
+            incoming.audio.model = model;
+            let result = store_settings(&state, incoming).unwrap();
+            assert_eq!(result.audio.model, Some(AudioModel::Standard));
+            assert_eq!(result.workers, 8);
+            assert_eq!(current_settings(&state), result);
+            assert_eq!(stored(&state), result);
+        }
+    }
+
+    #[test]
+    fn simultaneous_changes_do_not_undo_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for i in 0..40 {
+                    let mut incoming = Settings::defaults(dir.path());
+                    incoming.workers = i % 8 + 1;
+                    store_settings(&state, incoming).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for i in 0..40 {
+                    remember_model(&state, |_| Some(AudioModel::ALL[i % 2]));
+                }
+            });
+        });
+        let end = current_settings(&state);
+        assert_eq!(
+            (end.workers, end.audio.model),
+            (8, Some(AudioModel::Advanced))
+        );
+        assert_eq!(stored(&state), end);
+    }
+
+    #[test]
+    fn only_an_installed_speech_model_can_be_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let error = choose_audio_model(&state, AudioModel::Standard).unwrap_err();
+        assert_eq!(json(error)["kind"], "modelRequired");
+        assert_eq!(current_settings(&state).audio.model, None);
+        install(&state.models_root, AudioModel::Standard);
+        let status = choose_audio_model(&state, AudioModel::Standard).unwrap();
+        assert_eq!(status.active, Some(AudioModel::Standard));
+        assert_eq!(stored(&state).audio.model, Some(AudioModel::Standard));
+    }
+
+    #[test]
+    fn deleting_the_active_speech_model_switches_to_the_other_one() {
+        use AudioModel::{Advanced, Standard};
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        install(&state.models_root, Standard);
+        install(&state.models_root, Advanced);
+        remember_model(&state, |_| Some(Advanced));
+        let status = remove_audio_model(&state, Advanced).unwrap();
+        assert_eq!(status.active, Some(Standard));
+        assert!(!Advanced.is_installed(&state.models_root));
+        assert_eq!(stored(&state).audio.model, Some(Standard));
+        let status = remove_audio_model(&state, Standard).unwrap();
+        assert_eq!(status.active, None);
+        assert_eq!(stored(&state).audio.model, None);
+    }
+
+    #[test]
+    fn deleting_another_speech_model_keeps_the_active_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        install(&state.models_root, AudioModel::Standard);
+        remember_model(&state, |_| Some(AudioModel::Standard));
+        let status = remove_audio_model(&state, AudioModel::Advanced).unwrap();
+        assert_eq!(status.active, Some(AudioModel::Standard));
+        assert_eq!(stored(&state).audio.model, Some(AudioModel::Standard));
+    }
+
+    #[test]
+    fn a_speech_model_is_not_deleted_during_a_conversion_or_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let model = AudioModel::Standard;
+        install(&state.models_root, model);
+        for (slot, kind) in [
+            (&state.running, "busy"),
+            (&state.downloading, "downloadBusy"),
+        ] {
+            *lock(slot) = Some(CancelToken::new());
+            assert_eq!(
+                json(remove_audio_model(&state, model).unwrap_err())["kind"],
+                kind
+            );
+            assert!(model.is_installed(&state.models_root));
+            *lock(slot) = None;
+        }
+        remove_audio_model(&state, model).unwrap();
+        assert!(!model.is_installed(&state.models_root));
+    }
+
+    type Events = std::sync::Arc<Mutex<Vec<serde_json::Value>>>;
+
+    /// A channel that keeps its events; `on_event` runs while each one is being sent.
+    fn recorder(on_event: impl Fn() + Send + Sync + 'static) -> (Channel<DownloadEvent>, Events) {
+        let events = Events::default();
+        let seen = events.clone();
+        let channel = Channel::new(move |body| {
+            on_event();
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                lock(&seen).push(serde_json::from_str(&text).unwrap());
+            }
+            Ok(())
+        });
+        (channel, events)
+    }
+
+    #[test]
+    fn a_downloaded_speech_model_is_stored_before_the_finished_event() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let models_at_event = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let (path, seen) = (state.settings_path.clone(), models_at_event.clone());
+        let (channel, events) = recorder(move || {
+            lock(&seen).push(Settings::load(&path, Path::new("")).audio.model);
+        });
+        let fetch = |_: &Path, _: &CancelToken, progress: &dyn Fn(DownloadProgress)| {
+            for downloaded in [500, 501, 1000] {
+                progress(DownloadProgress {
+                    downloaded,
+                    total: 1000,
+                });
+            }
+            Ok(())
+        };
+        let done = || remember_model(&state, |_| Some(AudioModel::Standard));
+        tauri::async_runtime::block_on(download(&state, channel, fetch, done)).unwrap();
+        assert_eq!(
+            *lock(&events),
+            [
+                serde_json::json!({"event": "progress", "data": {"downloaded": 500, "total": 1000}}),
+                serde_json::json!({"event": "progress", "data": {"downloaded": 1000, "total": 1000}}),
+                serde_json::json!({"event": "finished"}),
+            ]
+        );
+        let standard = Some(AudioModel::Standard);
+        assert_eq!(*lock(&models_at_event), [None, None, standard]);
+        assert!(lock(&state.downloading).is_none());
+    }
+
+    #[test]
+    fn a_failed_download_reports_its_kind_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let (channel, events) = recorder(|| {});
+        let fetch = |_: &Path, _: &CancelToken, _: &dyn Fn(DownloadProgress)| {
+            Err(DownloadError::Network("offline".into()))
+        };
+        let done = || panic!("not downloaded");
+        tauri::async_runtime::block_on(download(&state, channel, fetch, done)).unwrap();
+        assert_eq!(lock(&events)[0]["data"]["kind"], "network");
+        assert!(lock(&state.downloading).is_none());
+    }
+
+    #[test]
+    fn a_cancelled_download_returns_while_its_thread_is_still_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        let (channel, events) = recorder(|| {});
+        let (release, busy) = std::sync::mpsc::channel::<()>();
+        let fetch = move |_: &Path, cancel: &CancelToken, _: &dyn Fn(DownloadProgress)| {
+            cancel.cancel();
+            let _ = busy.recv();
+            Ok(())
+        };
+        let done = || panic!("cancelled");
+        tauri::async_runtime::block_on(download(&state, channel, fetch, done)).unwrap();
+        assert_eq!(*lock(&events), [serde_json::json!({"event": "cancelled"})]);
+        assert!(lock(&state.downloading).is_none());
+        drop(release);
+    }
+
+    #[test]
+    fn a_second_download_is_refused_and_leaves_the_first_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        *lock(&state.downloading) = Some(CancelToken::new());
+        let (channel, events) = recorder(|| {});
+        let fetch = |_: &Path, _: &CancelToken, _: &dyn Fn(DownloadProgress)| Ok(());
+        let result = tauri::async_runtime::block_on(download(&state, channel, fetch, || {}));
+        assert_eq!(json(result.unwrap_err())["kind"], "downloadBusy");
+        assert!(lock(&state.downloading).is_some());
+        assert!(lock(&events).is_empty());
     }
 
     fn available(windows: bool, ocrs_built: bool, ocrs_models: bool) -> Availability {
@@ -619,10 +1012,31 @@ mod tests {
             download_outcome(Err(DownloadError::Cancelled)),
             DownloadEvent::Cancelled
         );
-        assert!(matches!(
-            download_outcome(Err(DownloadError::Network("x".into()))),
-            DownloadEvent::Failed { .. }
-        ));
+        let full = DownloadError::DiskSpace {
+            needed: 2,
+            available: 1,
+        };
+        let size = DownloadError::Size {
+            file: "m".into(),
+            actual: 1,
+        };
+        let checksum = DownloadError::Checksum { file: "m".into() };
+        for (error, expected) in [
+            (
+                DownloadError::Network("x".into()),
+                DownloadErrorKind::Network,
+            ),
+            (full, DownloadErrorKind::DiskSpace),
+            (size, DownloadErrorKind::Other),
+            (checksum, DownloadErrorKind::Other),
+            (std::io::Error::other("x").into(), DownloadErrorKind::Other),
+        ] {
+            let text = error.to_string();
+            let DownloadEvent::Failed { kind, message, .. } = download_outcome(Err(error)) else {
+                panic!("{text}");
+            };
+            assert_eq!((kind, message), (expected, text));
+        }
     }
 
     #[test]

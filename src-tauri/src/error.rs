@@ -10,6 +10,8 @@ pub enum AppError {
     Convert(#[from] ConvertError),
     #[error("a conversion is already running")]
     Busy,
+    #[error("a download is already running")]
+    DownloadBusy,
     #[error("invalid path: {0}")]
     InvalidPath(String),
     #[error("i/o error: {0}")]
@@ -36,6 +38,7 @@ impl AppError {
         match self {
             Self::Convert(e) => Kind::Convert(e.kind()),
             Self::Busy => Kind::App("busy"),
+            Self::DownloadBusy => Kind::App("downloadBusy"),
             Self::InvalidPath(_) => Kind::App("invalidPath"),
             Self::Io(_) | Self::Tauri(_) => Kind::App("io"),
         }
@@ -59,6 +62,8 @@ mod tests {
     fn serializes_kind_and_message() {
         let busy = serde_json::to_value(AppError::Busy).unwrap();
         assert_eq!(busy["kind"], "busy");
+        let download = serde_json::to_value(AppError::DownloadBusy).unwrap();
+        assert_eq!(download["kind"], "downloadBusy");
         let invalid = serde_json::to_value(AppError::InvalidPath("x".into())).unwrap();
         assert_eq!(invalid["kind"], "invalidPath");
         let convert = serde_json::to_value(AppError::Convert(ConvertError::TooLarge {
