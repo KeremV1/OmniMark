@@ -97,7 +97,10 @@ pub fn inspect(registry: &Registry, paths: &[PathBuf], limit: usize) -> InspectR
         skipped: 0,
     };
     let mut seen = HashSet::new();
+    // Files dropped by name are always listed, also when their folder was dropped with them.
+    let named: HashSet<&PathBuf> = paths.iter().collect();
     for (path, from_folder) in paths.iter().flat_map(|root| candidates(root)) {
+        let from_folder = from_folder && !named.contains(&path);
         if !seen.insert(path.clone()) {
             continue;
         }
@@ -155,6 +158,13 @@ mod tests {
             omnimark_core::detect::FileKind::Audio
         );
         assert!(!single.entries[0].supported);
+        // Dropped together with its folder, the file is still listed with its reason.
+        let video = dir.path().join("e.mp4");
+        let both = inspect(&registry, &[dir.path().to_path_buf(), video.clone()], 1000);
+        assert_eq!(both.skipped, 0);
+        assert_eq!(both.entries.iter().filter(|e| !e.supported).count(), 1);
+        let folder = inspect(&registry, &[dir.path().to_path_buf()], 1000);
+        assert_eq!((folder.skipped, folder.entries.len()), (1, 4));
     }
 
     #[test]

@@ -27,6 +27,7 @@ All notable changes to OmniMark are listed here. The format follows
 
 - Damaged or malicious `.xls` and `.ods` files that name very distant cells are refused instead of using up
   the memory or never ending.
+- Password-protected `.xls`, `.xlsx` and `.ods` files say that they are password-protected.
 - Large CSV files and long PDF files can be cancelled while they are read.
 - One damaged value in the settings file no longer resets all settings, and a file that cannot be read
   at all is kept as `settings.json.bad`.

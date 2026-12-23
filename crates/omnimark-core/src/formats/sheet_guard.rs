@@ -8,20 +8,24 @@ use quick_xml::events::{BytesStart, Event};
 
 use crate::error::{ConvertError, Result};
 use crate::registry::ConvertContext;
-use crate::xml;
 
-/// Cells all sheets of a workbook may cover together. A full `.xls` sheet has 16.8 million.
-const MAX_CELLS: u64 = 20_000_000;
+/// Values and formulas that calamine may hold for all sheets together, empty ones included: about 2 GB.
+/// A full `.xls` sheet has 16.8 million cells.
+const MAX_CELLS: u64 = 64_000_000;
+/// Cells one `.xls` sheet may announce.
+const MAX_DECLARED: u64 = 20_000_000;
 /// Text the repeated cells of an `.ods` file may add up to.
 const MAX_TEXT: u64 = 512 * 1024 * 1024;
 /// Largest `content.xml` of an `.ods` file, unpacked.
 const MAX_CONTENT: u64 = 1024 * 1024 * 1024;
+/// Bytes of the list of files that are searched for signs of encryption.
+const MAX_MANIFEST: u64 = 16 * 1024 * 1024;
 /// Records or XML events between cancellation checks.
 const CANCEL_EVERY: usize = 65_536;
 
 const OLE_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
-/// Fails with `SheetsTooLarge` or `Corrupt` when opening `bytes` with calamine would not be safe.
+/// Fails with `Encrypted`, and with `SheetsTooLarge` or `Corrupt` when opening `bytes` with calamine would not be safe.
 pub(crate) fn check(bytes: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
     if bytes.starts_with(OLE_MAGIC) {
         return match workbook_stream(bytes)? {
@@ -190,6 +194,10 @@ fn workbook_stream(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
         (Vec::new(), Vec::new())
     };
 
+    // A password-protected .xlsx file is wrapped in this container.
+    if entries.iter().any(|(name, ..)| name == "EncryptedPackage") {
+        return Err(ConvertError::Encrypted);
+    }
     for wanted in ["Workbook", "Book", "WORKBOOK", "BOOK"] {
         if let Some((_, first, len)) = entries.iter().find(|(name, ..)| name == wanted) {
             return if *len < 4096 {
@@ -217,6 +225,12 @@ fn records(mut stream: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
 
 fn check_biff(stream: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
     const END: u16 = 0x000A;
+    const FILE_PASS: u16 = 0x002F;
+    let mut globals = records(stream).take_while(|(kind, _)| *kind != END);
+    // The contents of the other records are scrambled then and say nothing about the sheets.
+    if globals.any(|(kind, _)| kind == FILE_PASS) {
+        return Err(ConvertError::Encrypted);
+    }
     let sheets: Vec<usize> = records(stream)
         .take_while(|(kind, _)| *kind != END)
         .filter(|(kind, _)| *kind == 0x0085)
@@ -230,6 +244,8 @@ fn check_biff(stream: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
             return Err(damaged("a sheet lies outside of the file"));
         };
         let (mut cells, mut formulas) = (Bounds::default(), Bounds::default());
+        // Where calamine puts the text result of a formula, also when no formula came before.
+        let mut formula_at = (0, 0);
         for (kind, data) in records(sheet).take_while(|(kind, _)| *kind != END) {
             seen += 1;
             if seen.is_multiple_of(CANCEL_EVERY) {
@@ -240,7 +256,14 @@ fn check_biff(stream: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
                 }
             }
             if kind == 0x0200 {
-                within(covered + declared_cells(data)?)?;
+                if declared_cells(data)? > MAX_DECLARED {
+                    return Err(ConvertError::SheetsTooLarge);
+                }
+                continue;
+            }
+            if kind == 0x0207 {
+                let (row, column) = formula_at;
+                cells.add((row, row), (column, column));
                 continue;
             }
             let (Some(row), Some(column)) = (u16_at(data, 0), u16_at(data, 2)) else {
@@ -251,6 +274,7 @@ fn check_biff(stream: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
                 0x0006 => {
                     cells.add((row, row), (column, column));
                     formulas.add((row, row), (column, column));
+                    formula_at = (row, column);
                 }
                 0x0203 | 0x0204 | 0x0205 | 0x00D6 | 0x00FD | 0x027E => {
                     cells.add((row, row), (column, column));
@@ -295,10 +319,18 @@ fn check_ods(bytes: &[u8], ctx: &ConvertContext<'_>) -> Result<()> {
     let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return Ok(()); // Not a ZIP: calamine reports that.
     };
-    let Ok(file) = zip.by_name("content.xml") else {
+    if zip.index_for_name("content.xml").is_none() {
         return Ok(());
-    };
-    check_ods_content(file, ctx)
+    }
+    if let Ok(manifest) = zip.by_name("META-INF/manifest.xml") {
+        let mut text = Vec::new();
+        manifest.take(MAX_MANIFEST).read_to_end(&mut text)?;
+        if String::from_utf8_lossy(&text).contains("encryption-data") {
+            return Err(ConvertError::Encrypted);
+        }
+    }
+    let content = zip.by_name("content.xml").map_err(ConvertError::corrupt)?;
+    check_ods_content(content, ctx)
 }
 
 /// One table while it is read.
@@ -312,7 +344,6 @@ struct Table {
     kept: u64,
 }
 
-#[derive(Default)]
 struct Row {
     repeat: u64,
     columns: u64,
@@ -325,22 +356,67 @@ struct Cell {
     text: u64,
 }
 
+/// What the attributes of a cell, row or `text:s` element say.
+#[derive(Default)]
+struct Attributes {
+    /// Repeated rows or columns, or the number of spaces.
+    count: Option<u64>,
+    has_value: bool,
+    has_formula: bool,
+    /// Length of the values that calamine copies.
+    length: u64,
+}
+
+/// Fails for broken and doubled attributes, which calamine could read in another way.
+fn attributes(element: &BytesStart<'_>) -> Result<Attributes> {
+    let mut found = Attributes::default();
+    for attribute in element.attributes() {
+        let attribute = attribute.map_err(ConvertError::corrupt)?;
+        let value = attribute
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+            .map_err(ConvertError::corrupt)?;
+        match attribute.key.as_ref() {
+            "table:number-rows-repeated" | "table:number-columns-repeated" | "text:c" => {
+                found.count = Some(value.parse().map_err(ConvertError::corrupt)?);
+            }
+            "table:formula" => {
+                found.has_formula = !value.is_empty();
+                found.length += value.len() as u64;
+            }
+            "office:value-type"
+            | "office:value"
+            | "office:string-value"
+            | "office:date-value"
+            | "office:time-value"
+            | "office:boolean-value" => {
+                found.has_value = true;
+                found.length += value.len() as u64;
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
+/// Follows calamine: a sheet reaches from a `table:table` start to the next `table:table` end, and only
+/// rows directly in it and cells directly in those count.
 fn check_ods_content(content: impl Read, ctx: &ConvertContext<'_>) -> Result<()> {
     const MAX_ROWS: u64 = 1_048_576;
     const MAX_COLUMNS: u64 = 16_384;
-    let repeat = |e: &BytesStart<'_>, name: &str, left: u64| {
-        xml::attr(e, name)
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(1)
-            .min(left)
-    };
+    const TABLE: &str = "table:table";
+    const ROW: &str = "table:table-row";
+    const CELL: &str = "table:table-cell";
+    const COVERED_CELL: &str = "table:covered-table-cell";
 
-    let mut reader = quick_xml::Reader::from_reader(BufReader::new(content.take(MAX_CONTENT + 1)));
+    let content = BufReader::new(content.take(MAX_CONTENT + 1));
+    let mut reader = quick_xml::Reader::from_reader(content);
+    // An empty element is reported as a start and an end, as in calamine.
+    reader.config_mut().expand_empty_elements = true;
     let mut buf = Vec::new();
     let mut open = 0usize;
     let (mut covered, mut text) = (0u64, 0u64);
-    let mut table = Table::default();
-    let mut row = Row::default();
+    let mut table: Option<Table> = None;
+    let mut row: Option<Row> = None;
     let mut cell: Option<Cell> = None;
     for seen in 1usize.. {
         if seen.is_multiple_of(CANCEL_EVERY) {
@@ -354,53 +430,51 @@ fn check_ods_content(content: impl Read, ctx: &ConvertContext<'_>) -> Result<()>
             return Err(ConvertError::SheetsTooLarge);
         }
         match &event {
-            Event::Start(e) | Event::Empty(e) => {
-                let closed = matches!(event, Event::Empty(_));
-                open += usize::from(!closed);
-                match e.name().as_ref() {
-                    "table:table" => table = Table::default(),
-                    "table:table-row" => {
-                        let left = MAX_ROWS.saturating_sub(table.rows);
-                        row = Row {
-                            repeat: repeat(e, "table:number-rows-repeated", left),
-                            ..Row::default()
-                        };
-                        if closed {
-                            table.rows += row.repeat;
-                        }
+            Event::Start(e) => {
+                open += 1;
+                let name = e.name();
+                let name = name.as_ref();
+                match (&mut table, &mut row, &mut cell) {
+                    (_, Some(_), _) if name == TABLE || name == ROW => return Err(nested()),
+                    (Some(_), _, _) if name == TABLE => return Err(nested()),
+                    (_, _, Some(_)) if name == CELL || name == COVERED_CELL => return Err(nested()),
+                    (_, _, Some(cell)) if name == "text:s" => {
+                        let spaces = attributes(e)?.count.unwrap_or(1);
+                        cell.text = cell.text.saturating_add(spaces);
                     }
-                    "table:table-cell" | "table:covered-table-cell" => {
+                    (_, _, Some(cell)) => cell.text = cell.text.saturating_add(1),
+                    (None, _, _) if name == TABLE => table = Some(Table::default()),
+                    (Some(table), None, _) if name == ROW => {
+                        let left = MAX_ROWS.saturating_sub(table.rows);
+                        row = Some(Row {
+                            // Also a row that is repeated 0 times takes memory while it is read.
+                            repeat: attributes(e)?.count.unwrap_or(1).min(left).max(1),
+                            columns: 0,
+                            used: 0,
+                        });
+                    }
+                    (Some(table), Some(row), None) if name == CELL || name == COVERED_CELL => {
+                        let found = attributes(e)?;
                         let left = MAX_COLUMNS.saturating_sub(row.columns);
-                        let times = repeat(e, "table:number-columns-repeated", left);
-                        let formula = xml::attr(e, "table:formula").unwrap_or_default();
-                        let value = ["office:value-type", "office:value", "office:string-value"]
-                            .into_iter()
-                            .chain(["office:date-value", "office:time-value"])
-                            .chain(["office:boolean-value"])
-                            .filter_map(|name| xml::attr(e, name))
-                            .map(|v| v.len() as u64)
-                            .reduce(|a, b| a + b);
-                        if times > 0 && row.repeat > 0 {
+                        let times = found.count.unwrap_or(1).min(left);
+                        if times > 0 && (found.has_value || found.has_formula) {
                             let rows = (table.rows, table.rows + row.repeat - 1);
                             let columns = (row.columns, row.columns + times - 1);
-                            if value.is_some() {
+                            if found.has_value {
                                 table.cells.add(rows, columns);
                             }
-                            if !formula.is_empty() {
+                            if found.has_formula {
                                 table.formulas.add(rows, columns);
                             }
-                            if value.is_some() || !formula.is_empty() {
-                                table.kept += columns.1 + 1 - row.used;
-                                row.used = columns.1 + 1;
-                                within(table.kept)?;
-                            }
+                            table.kept += columns.1 + 1 - row.used;
+                            row.used = columns.1 + 1;
+                            // A value and a formula for each of them.
+                            within(2 * table.kept)?;
                         }
                         row.columns += times;
-                        let length = value.unwrap_or(0) + formula.len() as u64;
-                        text += length * times * row.repeat;
-                        cell = (!closed).then_some(Cell {
-                            repeat: times * row.repeat,
-                            text: 0,
+                        cell = Some(Cell {
+                            repeat: times.max(1) * row.repeat,
+                            text: found.length,
                         });
                     }
                     _ => {}
@@ -409,22 +483,29 @@ fn check_ods_content(content: impl Read, ctx: &ConvertContext<'_>) -> Result<()>
             Event::End(e) => {
                 open = open.saturating_sub(1);
                 match e.name().as_ref() {
-                    "table:table-cell" | "table:covered-table-cell" => {
+                    CELL | COVERED_CELL => {
                         if let Some(cell) = cell.take() {
-                            text += cell.text * cell.repeat;
+                            text = text.saturating_add(cell.text.saturating_mul(cell.repeat));
                         }
                     }
-                    "table:table-row" => table.rows += row.repeat,
-                    "table:table" => {
-                        covered += table.cells.area() + table.formulas.area();
-                        within(covered)?;
+                    ROW => {
+                        if let (Some(table), Some(row)) = (&mut table, row.take()) {
+                            table.rows += row.repeat;
+                        }
+                    }
+                    TABLE => {
+                        if let Some(table) = table.take() {
+                            covered += table.cells.area() + table.formulas.area();
+                            within(covered)?;
+                        }
                     }
                     _ => {}
                 }
             }
-            Event::Text(t) => {
+            Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {
                 if let Some(cell) = &mut cell {
-                    cell.text += t.len() as u64;
+                    // The markup is never shorter than its text.
+                    cell.text = cell.text.saturating_add(event.len() as u64);
                 }
             }
             // calamine waits for the end of a cut table forever.
@@ -441,6 +522,10 @@ fn check_ods_content(content: impl Read, ctx: &ConvertContext<'_>) -> Result<()>
         }
     }
     Ok(())
+}
+
+fn nested() -> ConvertError {
+    ConvertError::Corrupt("a table lies inside of another one".into())
 }
 
 #[cfg(test)]
@@ -522,13 +607,13 @@ mod tests {
             stream.extend(sheet);
             stream.extend(record(0x000A, &[]));
         }
-        let mut file =
-            cfb::CompoundFile::create_with_version(cfb::Version::V3, Cursor::new(Vec::new()))
-                .unwrap();
-        file.create_stream("/Workbook")
-            .unwrap()
-            .write_all(&stream)
-            .unwrap();
+        container("/Workbook", &stream)
+    }
+
+    fn container(name: &str, stream: &[u8]) -> Vec<u8> {
+        let memory = Cursor::new(Vec::new());
+        let mut file = cfb::CompoundFile::create_with_version(cfb::Version::V3, memory).unwrap();
+        file.create_stream(name).unwrap().write_all(stream).unwrap();
         file.flush().unwrap();
         file.into_inner().into_inner()
     }
@@ -537,10 +622,10 @@ mod tests {
         let content = format!(
             r#"<?xml version="1.0"?><office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:spreadsheet>{table}</office:spreadsheet></office:body></office:document-content>"#
         );
-        ods_file(content.as_bytes())
+        ods_file(content.as_bytes(), b"<manifest/>")
     }
 
-    fn ods_file(content: &[u8]) -> Vec<u8> {
+    fn ods_file(content: &[u8], manifest: &[u8]) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default();
         for (name, data) in [
@@ -548,7 +633,7 @@ mod tests {
                 "mimetype",
                 &b"application/vnd.oasis.opendocument.spreadsheet"[..],
             ),
-            ("META-INF/manifest.xml", b"<manifest/>"),
+            ("META-INF/manifest.xml", manifest),
             ("content.xml", content),
         ] {
             zip.start_file(name, options).unwrap();
@@ -583,10 +668,25 @@ mod tests {
         assert_eq!(kind("a.xls", xls(&[sheet])), ErrorKind::TooLarge);
         // Each sheet alone is fine, all of them together are not.
         let full = [number(0, 0, 1.0), number(65535, 255, 2.0)].concat();
-        assert_eq!(
-            kind("a.xls", xls(&[full.clone(), full])),
-            ErrorKind::TooLarge
-        );
+        assert_eq!(kind("a.xls", xls(&vec![full; 4])), ErrorKind::TooLarge);
+        // The text of a formula that is not there goes to the first cell.
+        let text = [record(0x0207, &[0, 0]), number(65535, 65535, 2.0)].concat();
+        assert_eq!(kind("a.xls", xls(&[text])), ErrorKind::TooLarge);
+    }
+
+    #[test]
+    fn a_password_is_reported_before_scrambled_records() {
+        let huge = dimensions((0, u32::MAX), (0, 256));
+        let mut stream = record(0x002F, &[1, 0, 1, 0]);
+        stream.extend(huge);
+        for name in ["/Workbook", "/EncryptedPackage"] {
+            let locked = container(name, &stream);
+            assert_eq!(kind("a.xls", locked), ErrorKind::Encrypted);
+        }
+
+        let manifest = b"<manifest><manifest:encryption-data/></manifest>";
+        let locked = ods_file(b"\x8f\x01scrambled", manifest);
+        assert_eq!(kind("a.ods", locked), ErrorKind::Encrypted);
     }
 
     #[test]
@@ -623,6 +723,41 @@ mod tests {
             r#"<table:table table:name="A"><table:table-row table:number-rows-repeated="1000"><table:table-cell table:number-columns-repeated="1000" office:value-type="string"><text:p>{long}</text:p></table:table-cell></table:table-row></table:table>"#
         );
         assert_eq!(kind("a.ods", ods(&text)), ErrorKind::TooLarge);
+        let spaces = r#"<table:table table:name="A"><table:table-row><table:table-cell office:value-type="string"><text:p><text:s text:c="100000000000"/></text:p></table:table-cell></table:table-row></table:table>"#;
+        assert_eq!(kind("a.ods", ods(spaces)), ErrorKind::TooLarge);
+        let entities = text.replace(&long, &"&amp;".repeat(1_000));
+        assert_eq!(kind("a.ods", ods(&entities)), ErrorKind::TooLarge);
+        // Rows that are repeated 0 times are still read.
+        let row = format!(
+            r#"<table:table-row table:number-rows-repeated="0"><table:table-cell table:number-columns-repeated="16384" {value}/></table:table-row>"#
+        );
+        let none = format!(
+            r#"<table:table table:name="A">{}</table:table>"#,
+            row.repeat(3_000)
+        );
+        assert_eq!(kind("a.ods", ods(&none)), ErrorKind::TooLarge);
+    }
+
+    #[test]
+    fn a_large_ods_sheet_does_not_stop_the_others() {
+        let value = r#"office:value-type="float" office:value="1""#;
+        let large = format!(
+            r#"<table:table table:name="A"><table:table-row><table:table-cell {value}/></table:table-row><table:table-row table:number-rows-repeated="700000"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="19"/><table:table-cell {value}/></table:table-row></table:table>"#
+        );
+        let small = format!(
+            r#"<table:table table:name="B"><table:table-row><table:table-cell {value}/></table:table-row></table:table>"#
+        );
+        let doc = convert("a.ods", ods(&format!("{large}{small}"))).unwrap();
+        assert_eq!(doc.markdown, "## B\n\n| 1 |\n| --- |");
+        assert_eq!(doc.warnings.len(), 1);
+    }
+
+    #[test]
+    fn nested_and_doubled_ods_markup_is_refused() {
+        let nested = r#"<table:table table:name="A"><table:table-row><table:table-cell office:value-type="float" office:value="1"/></table:table-row><table:table/></table:table>"#;
+        assert_eq!(kind("a.ods", ods(nested)), ErrorKind::Corrupt);
+        let doubled = r#"<table:table table:name="A"><table:table-row><table:table-cell table:number-columns-repeated="9" table:number-columns-repeated="9"/></table:table-row></table:table>"#;
+        assert_eq!(kind("a.ods", ods(doubled)), ErrorKind::Corrupt);
     }
 
     #[test]
@@ -636,7 +771,10 @@ mod tests {
     fn a_cut_ods_table_ends_with_an_error() {
         let cut =
             br#"<office:body><table:table table:name="A"><table:table-row></table:table-row>"#;
-        assert_eq!(kind("a.ods", ods_file(cut)), ErrorKind::Corrupt);
+        assert_eq!(
+            kind("a.ods", ods_file(cut, b"<manifest/>")),
+            ErrorKind::Corrupt
+        );
     }
 
     #[test]

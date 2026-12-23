@@ -122,7 +122,7 @@ impl Settings {
         let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
         match serde_json::from_slice(json) {
             Ok(serde_json::Value::Object(stored)) => {
-                Self::merged(defaults, stored).sanitized(default_output_dir)
+                Self::merged(stored).sanitized(default_output_dir)
             }
             _ => {
                 let mut bad = path.as_os_str().to_owned();
@@ -135,9 +135,10 @@ impl Settings {
         }
     }
 
-    /// `defaults` with every stored value that fits its setting.
-    fn merged(defaults: Self, stored: serde_json::Map<String, serde_json::Value>) -> Self {
-        let mut settings = defaults;
+    /// The defaults with every stored value that fits its setting. The output folder starts empty
+    /// (`sanitized` fills it in): a default one that is not valid Unicode has no JSON form.
+    fn merged(stored: serde_json::Map<String, serde_json::Value>) -> Self {
+        let mut settings = Self::default();
         for (name, value) in stored {
             let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(&settings) else {
                 break;
