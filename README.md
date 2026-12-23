@@ -11,7 +11,7 @@
   <a href="https://github.com/KeremV1/OmniMark/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/KeremV1/OmniMark?label=download&style=flat-square&color=4F46E5"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5A5F6E?style=flat-square">
   <img alt="UI languages" src="https://img.shields.io/badge/UI-7%20languages-0E7490?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-462%20passing-15803D?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-487%20passing-15803D?style=flat-square">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4F46E5?style=flat-square"></a>
 </p>
 
@@ -21,7 +21,7 @@
 
 **OmniMark** converts documents, spreadsheets, slides, web pages, images, audio recordings and ZIP archives into clean Markdown (`.md`). Everything runs on your computer and no file is ever uploaded. It is written in Rust with a Tauri 2 shell, so it opens fast, the installer is about 9 MB and it idles at about 70 MB of memory.
 
-> **Beta (v0.3.0).** OmniMark is usable today and we are looking for feedback. The installers are not code-signed yet, so your system will show a warning the first time; see [Installation](#installation). Please [open an issue](https://github.com/KeremV1/OmniMark/issues/new/choose) for bugs, wrong output or ideas.
+> **Beta (v0.4.0).** OmniMark is usable today and we are looking for feedback. The installers are not code-signed yet, so your system will show a warning the first time; see [Installation](#installation). Please [open an issue](https://github.com/KeremV1/OmniMark/issues/new/choose) for bugs, wrong output or ideas.
 
 ## Download
 
@@ -151,8 +151,8 @@ npm test                          # UI tests
 | --- | --- | --- |
 | 0.1 | Core converters and desktop app: PDF, Word, Excel, PowerPoint, HTML, CSV, text, JSON | ✅ |
 | 0.2 | Image metadata and OCR, ZIP archives, 7 interface languages, automatic updates, installers for all platforms | ✅ |
-| 0.3 (this beta) | Audio transcription on your own computer: an optional module with two speech models, Standard and Advanced, downloaded only when you choose one | ✅ |
-| 0.4 | Hardening: damaged and very large files, edge cases | Planned |
+| 0.3 | Audio transcription on your own computer: an optional module with two speech models, Standard and Advanced, downloaded only when you choose one | ✅ |
+| 0.4 (this beta) | Opus voice messages (WhatsApp, Telegram), clearer messages, damaged and very large files | ✅ |
 | 0.5 | Performance: speed and memory use | Planned |
 | 1.0 | Signed installers for Windows and macOS | Planned |
 
