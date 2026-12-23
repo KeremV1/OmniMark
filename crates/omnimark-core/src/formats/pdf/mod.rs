@@ -151,7 +151,7 @@ impl PdfConverter {
                 break;
             }
         }
-        result.markdown = render_pages(&pages, ocr.is_some());
+        result.markdown = render_pages(&pages, ocr.is_some(), ctx)?;
         Ok(result)
     }
 }
@@ -383,14 +383,17 @@ fn weight_value(weight: PdfFontWeight) -> u32 {
 }
 
 /// Turns the extracted words of all pages into the document Markdown.
-fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
+fn render_pages(pages: &[PageData], ocr_on: bool, ctx: &ConvertContext<'_>) -> Result<String> {
     let all_words: Vec<Word> = pages.iter().flat_map(|p| p.words.iter().cloned()).collect();
     let body = layout::body_size(&all_words);
 
     let forms: Vec<Option<String>> = pages
         .iter()
-        .map(|p| form::extract_form_content(&p.phrases, p.width))
-        .collect();
+        .map(|p| {
+            ctx.check_cancel()?;
+            Ok(form::extract_form_content(&p.phrases, p.width))
+        })
+        .collect::<Result<_>>()?;
     let heading_candidates = pages
         .iter()
         .zip(&forms)
@@ -403,19 +406,26 @@ fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
         let chunks: Vec<String> = pages
             .iter()
             .zip(forms)
-            .map(|(page, form)| match form {
-                Some(content) => content,
-                None => layout::render_text_page(&page.words, body, &heading_sizes, &[]),
+            .map(|(page, form)| {
+                ctx.check_cancel()?;
+                Ok(match form {
+                    Some(content) => content,
+                    None => layout::render_text_page(&page.words, body, &heading_sizes, &[]),
+                })
             })
+            .collect::<Result<_>>()?;
+        let chunks: Vec<String> = chunks
+            .into_iter()
             .filter(|chunk| !chunk.trim().is_empty())
             .collect();
-        return layout::merge_partial_numbering(&chunks.join("\n\n"));
+        return Ok(layout::merge_partial_numbering(&chunks.join("\n\n")));
     }
     let chunks: Vec<String> = pages
         .iter()
         .zip(forms)
         .enumerate()
         .map(|(i, (page, form))| {
+            ctx.check_cancel()?;
             let content = match (&page.scanned, form) {
                 (Some(text), _) => text
                     .as_deref()
@@ -432,14 +442,14 @@ fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
                     layout::render_text_page(&page.words, body, &heading_sizes, &page.blocks)
                 }
             };
-            if content.is_empty() {
+            Ok(if content.is_empty() {
                 format!("## Page {}", i + 1)
             } else {
                 format!("## Page {}\n\n{content}", i + 1)
-            }
+            })
         })
-        .collect();
-    layout::merge_partial_numbering(&chunks.join("\n\n"))
+        .collect::<Result<_>>()?;
+    Ok(layout::merge_partial_numbering(&chunks.join("\n\n")))
 }
 
 #[cfg(test)]

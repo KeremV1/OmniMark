@@ -714,7 +714,7 @@ ImageSize: 1615x1967"
         };
         let summary = walk(archive, &registry(), &mut ctx, &mut handler).unwrap();
         assert_eq!(summary.converted, 1);
-        assert!(summary.warnings.iter().any(|w| *w == Warning::ZipLimit));
+        assert!(summary.warnings.contains(&Warning::ZipLimit));
     }
 
     #[test]
