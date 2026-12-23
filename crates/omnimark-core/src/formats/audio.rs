@@ -79,14 +79,12 @@ fn convert_error(error: AudioError) -> ConvertError {
 }
 
 fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document {
-    let title = transcript.title.as_deref().unwrap_or(stem);
-    let mut blocks = vec![format!("# {}", escape_heading(title))];
-    let tags: Vec<String> = [("Artist", &transcript.artist), ("Album", &transcript.album)]
-        .into_iter()
-        .filter_map(|(label, value)| Some(format!("{label}: {}", escape(value.as_deref()?))))
-        .collect();
-    if !tags.is_empty() {
-        blocks.push(tags.join("\n"));
+    let title = one_line(transcript.title.as_deref().unwrap_or(stem));
+    let mut blocks = vec![format!("# {}", escape_heading(&title))];
+    for (label, value) in [("Artist", &transcript.artist), ("Album", &transcript.album)] {
+        if let Some(value) = value {
+            blocks.push(format!("{label}: {}", escape(value)));
+        }
     }
     let paragraphs = paragraphs(&transcript.segments);
     let silent = paragraphs.is_empty();
@@ -102,7 +100,7 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
         });
     }
     let mut document = Document::new(blocks.join("\n\n"));
-    document.title = Some(title.to_string());
+    document.title = Some(title);
     if silent {
         document.warn(NO_SPEECH_WARNING);
     }
@@ -112,17 +110,17 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
     document
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Joins segments; a new paragraph starts after a pause, or at the first end of a sentence once
 /// the paragraph is long.
 fn paragraphs(segments: &[Segment]) -> Vec<(u64, String)> {
     let mut paragraphs: Vec<(u64, String)> = Vec::new();
     let mut previous_end = 0;
     for segment in segments {
-        let text = segment
-            .text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let text = one_line(&segment.text);
         if text.is_empty() {
             continue;
         }
@@ -172,13 +170,23 @@ fn clock(ms: u64, hours: bool) -> String {
 /// Escapes characters that are Markdown anywhere in a line.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~') {
+    for (i, ch) in text.char_indices() {
+        if matches!(ch, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '~')
+            || (ch == '&' && starts_entity(&text[i + 1..]))
+        {
             out.push('\\');
         }
         out.push(ch);
     }
     out
+}
+
+/// True for what follows the `&` of `&amp;`, `&#39;` or `&#x27;`.
+fn starts_entity(rest: &str) -> bool {
+    rest.split_once(';').is_some_and(|(name, _)| {
+        let name = name.strip_prefix('#').unwrap_or(name);
+        !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
 }
 
 /// `escape`, plus number signs after a space at the end, which would close the heading.
@@ -195,9 +203,14 @@ fn escape_heading(text: &str) -> String {
 fn escape_paragraph(text: &str) -> String {
     let mut out = escape(text);
     let digits = out.bytes().take_while(u8::is_ascii_digit).count();
-    if out.starts_with(['#', '>', '+', '-', '=', '|']) {
+    // A list marker needs a space or the end of the line after it.
+    let marks_list = |length: usize| out[length..].is_empty() || out[length..].starts_with(' ');
+    if out.starts_with(['#', '>', '=', '|'])
+        || out.starts_with("--")
+        || (out.starts_with(['+', '-']) && marks_list(1))
+    {
         out.insert(0, '\\');
-    } else if digits > 0 && out[digits..].starts_with(['.', ')']) {
+    } else if digits > 0 && out[digits..].starts_with(['.', ')']) && marks_list(digits + 1) {
         out.insert(digits, '\\');
     }
     out
@@ -302,7 +315,7 @@ mod tests {
         let doc = render(&t, "file", "Konuşma algılanmadı.");
         assert_eq!(
             doc.markdown,
-            "# Song \\*1\\*\n\nArtist: A\nAlbum: B\n\nKonuşma algılanmadı."
+            "# Song \\*1\\*\n\nArtist: A\n\nAlbum: B\n\nKonuşma algılanmadı."
         );
         assert_eq!(doc.warnings, [NO_SPEECH_WARNING, TRUNCATED_WARNING]);
         // The gap can be anywhere, so the warning must not promise the text before it is complete.
@@ -310,6 +323,35 @@ mod tests {
             TRUNCATED_WARNING,
             "Some of the audio could not be read; the transcript may be incomplete."
         );
+    }
+
+    #[test]
+    fn a_title_from_the_file_name_is_cleaned() {
+        let doc = render(&transcript(0, Vec::new()), " my\u{a0}talk \n 2 ", "-");
+        assert!(doc.markdown.starts_with("# my talk 2\n\n"));
+        assert_eq!(doc.title.as_deref(), Some("my talk 2"));
+    }
+
+    #[test]
+    fn only_what_markdown_would_read_is_escaped() {
+        for (text, expected) in [
+            ("3.5 million", "3.5 million"),
+            ("-5 degrees", "-5 degrees"),
+            ("+90 is Turkey", "+90 is Turkey"),
+            ("3. third", "3\\. third"),
+            ("3) third", "3\\) third"),
+            ("1984.", "1984\\."),
+            ("- item", "\\- item"),
+            ("+", "\\+"),
+            ("---", "\\---"),
+            ("# one", "\\# one"),
+            ("> said", "\\> said"),
+            ("a <b> `c`", "a \\<b> \\`c\\`"),
+            ("&amp; &lt; &#39; &#x27;", "\\&amp; \\&lt; \\&#39; \\&#x27;"),
+            ("AT&T & co; R&D", "AT&T & co; R&D"),
+        ] {
+            assert_eq!(escape_paragraph(text), expected);
+        }
     }
 
     #[test]

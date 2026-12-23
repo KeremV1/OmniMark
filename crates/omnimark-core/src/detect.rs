@@ -8,6 +8,8 @@ use crate::info::FileInfo;
 
 /// Bytes inspected by the "is this text?" heuristic.
 const TEXT_SNIFF_LEN: usize = 8 * 1024;
+/// The first pages of an Ogg file name its streams.
+const OGG_SNIFF_LEN: usize = 4 * 1024;
 
 pub fn extension_of(path: &Path) -> Option<String> {
     path.extension()
@@ -50,6 +52,12 @@ pub fn mime_for_extension(ext: &str) -> Option<&'static str> {
 
 /// Guess from content only: magic bytes (incl. OOXML containers via `infer`), then a text heuristic.
 pub fn sniff(bytes: &[u8]) -> Option<FileInfo> {
+    if is_ogg_video(bytes) {
+        return Some(FileInfo {
+            extension: Some("ogv".into()),
+            mime: Some("video/ogg".into()),
+        });
+    }
     if let Some(kind) = infer::get(bytes) {
         return Some(FileInfo {
             extension: Some(kind.extension().to_string()),
@@ -60,6 +68,25 @@ pub fn sniff(bytes: &[u8]) -> Option<FileInfo> {
         extension: Some("txt".into()),
         mime: Some("text/plain".into()),
     })
+}
+
+/// `infer` takes every Ogg file for audio.
+fn is_ogg_video(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"OggS")
+        && bytes[..bytes.len().min(OGG_SNIFF_LEN)]
+            .windows(7)
+            .any(|w| w == b"\x80theora")
+}
+
+/// Content that an audio extension must not claim: a document or image with the wrong name, and
+/// Ogg files without a decoder here (Opus, video). Plain text proves nothing, and the MP4 family
+/// uses the same marks for audio and video.
+fn is_not_audio(mime: &str) -> bool {
+    match mime {
+        "audio/opus" | "video/ogg" => true,
+        "text/plain" => false,
+        _ => !mime.starts_with("audio/") && !mime.starts_with("video/"),
+    }
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -88,8 +115,13 @@ pub fn guesses(path: &Path, bytes: &[u8]) -> Vec<FileInfo> {
     let Some(content) = sniff(bytes) else {
         return vec![base];
     };
-    // Opus in an `.ogg` file has no decoder here, so the extension must not claim it.
-    if base.extension.is_none() || content.mime.as_deref() == Some("audio/opus") {
+    let named_audio = base
+        .mime
+        .as_deref()
+        .is_some_and(|m| m.starts_with("audio/"));
+    if base.extension.is_none()
+        || (named_audio && content.mime.as_deref().is_some_and(is_not_audio))
+    {
         return vec![content];
     }
     let content_is_text = content.mime.as_deref() == Some("text/plain");
@@ -166,7 +198,9 @@ fn kind_of(info: &FileInfo) -> FileKind {
     }
     match info.mime.as_deref() {
         Some(m) if m.starts_with("image/") => FileKind::Image,
-        Some(m) if m.starts_with("audio/") || m == "video/mp4" => FileKind::Audio,
+        Some(m) if m.starts_with("audio/") || matches!(m, "video/mp4" | "video/ogg") => {
+            FileKind::Audio
+        }
         Some(m) if m.starts_with("text/") => FileKind::Text,
         _ => FileKind::Unknown,
     }

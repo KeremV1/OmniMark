@@ -72,7 +72,51 @@ mod tests {
         opus.extend_from_slice(b"OpusHead");
         assert!(!registry.accepts_any(Path::new("voice.opus"), &opus));
         assert!(!registry.accepts_any(Path::new("voice.ogg"), &opus));
+        let mut theora = b"OggS".to_vec();
+        theora.resize(28, 0);
+        theora.extend_from_slice(b"\x80theora");
+        assert!(!registry.accepts_any(Path::new("clip.ogv"), &theora));
+        assert!(!registry.accepts_any(Path::new("clip.ogg"), &theora));
         // Audio inside an archive is skipped.
         assert!(!base_registry(&RegistryConfig::default()).accepts_any(Path::new("a.mp3"), b""));
+    }
+
+    #[test]
+    fn documents_with_an_audio_name_are_not_audio() {
+        let registry = default_registry(&RegistryConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/markitdown/files");
+        let copy = |from: &str, to: &str| {
+            let path = dir.path().join(to);
+            std::fs::copy(fixtures.join(from), &path).unwrap();
+            path
+        };
+        assert!(registry.reads_path(&copy("test.mp3", "talk.mp3")));
+        assert!(registry.reads_path(&copy("test.mp3", "no-extension")));
+        assert!(!registry.reads_path(&copy("test.pdf", "paper.mp3")));
+        assert!(!registry.reads_path(&copy("test.pdf", "paper.pdf")));
+        assert!(!registry.reads_path(&dir.path().join("missing.mp3")));
+
+        let docx = copy("test.docx", "letter.wav");
+        assert!(!registry.reads_path(&docx));
+        let mut ctx = crate::ConvertContext {
+            options: &crate::ConvertOptions::default(),
+            assets: &mut crate::assets::NullAssetSink,
+            cancel: &crate::CancelToken::new(),
+            progress: &|_| {},
+        };
+        assert!(registry.convert_file(&docx, &mut ctx).is_ok());
+
+        // Text says nothing: a damaged recording must fail as audio. Neither does the MP4 family,
+        // whose brands many voice recorders use.
+        for (name, bytes) in [
+            ("broken.wav", b"just text".as_slice()),
+            ("memo.m4a", b"\0\0\0\x18ftypmp42\0\0\0\0"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(registry.reads_path(&path), "{name}");
+        }
     }
 }

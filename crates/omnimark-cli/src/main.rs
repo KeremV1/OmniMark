@@ -199,26 +199,17 @@ fn models(command: ModelsCommand) -> ExitCode {
     };
     let Some(model) = fetch else {
         println!("models folder: {}", root.display());
+        let row = |name: &str, file: &str, size: u64, present: bool| {
+            let state = if present { "present" } else { "missing" };
+            let size = size as f64 / 1e6;
+            println!("{name:<16}  {file:<28} {size:>6.1} MB  {state}");
+        };
         for status in ocrs_status(&root) {
-            let state = if status.present { "present" } else { "missing" };
-            println!(
-                "ocrs  {:<24} {:>6.1} MB  {state}",
-                status.name,
-                status.size as f64 / 1e6
-            );
+            row("ocrs", &status.name, status.size, status.present);
         }
         for model in AudioModel::ALL {
-            let state = if model.is_installed(&root) {
-                "present"
-            } else {
-                "missing"
-            };
-            println!(
-                "{:<16}  {:<28} {:>6.1} MB  {state}",
-                speech_model_name(model),
-                model.file().name,
-                model.file().size as f64 / 1e6
-            );
+            let (file, present) = (model.file(), model.is_installed(&root));
+            row(speech_model_name(model), file.name, file.size, present);
         }
         return ExitCode::SUCCESS;
     };
@@ -265,6 +256,24 @@ fn speech_model_name(model: AudioModel) -> &'static str {
     }
 }
 
+/// The command that downloads `model` to where this run looked for it: `models_dir` is the value
+/// of `--models-dir`.
+fn fetch_command(model: AudioModel, models_dir: Option<&Path>) -> String {
+    let mut command = format!("omnimark models fetch {}", speech_model_name(model));
+    if let Some(dir) = models_dir {
+        let dir = dir.display().to_string();
+        let plain = |c: char| {
+            c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | ':') || std::path::is_separator(c)
+        };
+        if !dir.is_empty() && dir.chars().all(plain) {
+            command.push_str(&format!(" --models-dir {dir}"));
+        } else {
+            command.push_str(&format!(" --models-dir \"{dir}\""));
+        }
+    }
+    command
+}
+
 /// The speech engine with the chosen model; `Ok(None)` when no model is downloaded and none was
 /// asked for (audio files then fail with a hint, everything else converts).
 fn audio_options(args: &ConvertArgs) -> Result<Option<(AudioModel, AudioOptions)>, String> {
@@ -273,9 +282,9 @@ fn audio_options(args: &ConvertArgs) -> Result<Option<(AudioModel, AudioOptions)
     let model = match (&root, wanted) {
         (Some(root), Some(model)) if model.is_installed(root) => Some(model),
         (_, Some(model)) => {
-            let name = speech_model_name(model);
+            let command = fetch_command(model, args.models.models_dir.as_deref());
             return Err(format!(
-                "the speech model is not downloaded; run `omnimark models fetch {name}`"
+                "the speech model is not downloaded; run `{command}`"
             ));
         }
         (Some(root), None) => choose_model(root, None),
@@ -297,14 +306,19 @@ fn audio_options(args: &ConvertArgs) -> Result<Option<(AudioModel, AudioOptions)
 }
 
 /// The error text, with what the user can do about a problem with the speech model `model`.
-fn describe(error: &ConvertError, model: Option<AudioModel>) -> String {
+fn describe(error: &ConvertError, model: Option<AudioModel>, models_dir: Option<&Path>) -> String {
     match (error, model) {
-        (ConvertError::ModelRequired, _) => format!(
-            "{error}; run `omnimark models fetch whisper-advanced` (574 MB) or `omnimark models fetch whisper-standard` (190 MB)"
-        ),
+        (ConvertError::ModelRequired, _) => {
+            let option = |model: AudioModel| {
+                let megabytes = model.file().size as f64 / 1e6;
+                format!("`{}` ({megabytes:.0} MB)", fetch_command(model, models_dir))
+            };
+            let (advanced, standard) = (option(AudioModel::Advanced), option(AudioModel::Standard));
+            format!("{error}; run {advanced} or {standard}")
+        }
         (ConvertError::ModelUnusable(_), Some(model)) => format!(
-            "{error}; run `omnimark models fetch {}` to check it and download it again if it is damaged",
-            speech_model_name(model)
+            "{error}; run `{}` to check it and download it again if it is damaged",
+            fetch_command(model, models_dir)
         ),
         (ConvertError::OutOfMemory, Some(AudioModel::Advanced)) => {
             format!("{error}; the smaller model needs less: `--audio-model standard`")
@@ -377,7 +391,7 @@ fn convert(args: ConvertArgs) -> ExitCode {
                     eprintln!(
                         "error {}: {}",
                         input.display(),
-                        describe(&error, audio_model)
+                        describe(&error, audio_model, args.models.models_dir.as_deref())
                     );
                     failed = true;
                 }
@@ -417,7 +431,7 @@ fn convert(args: ConvertArgs) -> ExitCode {
                     eprintln!(
                         "error {}: {}",
                         input.display(),
-                        describe(&error, audio_model)
+                        describe(&error, audio_model, args.models.models_dir.as_deref())
                     );
                     failed = true;
                     continue;
@@ -460,7 +474,7 @@ fn convert(args: ConvertArgs) -> ExitCode {
                 eprintln!(
                     "error {}: {}",
                     input.display(),
-                    describe(&error, audio_model)
+                    describe(&error, audio_model, args.models.models_dir.as_deref())
                 );
                 failed = true;
             }
@@ -509,22 +523,36 @@ mod tests {
     #[test]
     fn speech_errors_say_what_to_do() {
         use AudioModel::{Advanced, Standard};
-        let missing = describe(&ConvertError::ModelRequired, None);
+        let missing = describe(&ConvertError::ModelRequired, None, None);
         assert!(missing.contains("`omnimark models fetch whisper-standard`"));
         assert!(missing.contains("`omnimark models fetch whisper-advanced`"));
         let damaged = ConvertError::ModelUnusable("bad magic".into());
-        let text = describe(&damaged, Some(Standard));
+        let text = describe(&damaged, Some(Standard), None);
         assert!(text.contains("bad magic"), "{text}");
         assert!(
             text.contains("`omnimark models fetch whisper-standard`"),
             "{text}"
         );
         // Only Advanced has a smaller model to fall back to.
-        let text = describe(&ConvertError::OutOfMemory, Some(Advanced));
+        let text = describe(&ConvertError::OutOfMemory, Some(Advanced), None);
         assert!(text.contains("`--audio-model standard`"), "{text}");
         assert_eq!(
-            describe(&ConvertError::OutOfMemory, Some(Standard)),
+            describe(&ConvertError::OutOfMemory, Some(Standard), None),
             ConvertError::OutOfMemory.to_string()
+        );
+    }
+
+    #[test]
+    fn the_fetch_command_names_the_models_folder_and_quotes_it_when_needed() {
+        let command = |dir: &str| fetch_command(AudioModel::Standard, Some(Path::new(dir)));
+        assert!(command("D:/models").ends_with("whisper-standard --models-dir D:/models"));
+        assert!(command("my models").ends_with(" --models-dir \"my models\""));
+        assert!(command("a&b").ends_with(" --models-dir \"a&b\""));
+        let damaged = ConvertError::ModelUnusable("x".into());
+        let text = describe(&damaged, Some(AudioModel::Advanced), Some(Path::new("m")));
+        assert!(
+            text.contains("`omnimark models fetch whisper-advanced --models-dir m`"),
+            "{text}"
         );
     }
 
