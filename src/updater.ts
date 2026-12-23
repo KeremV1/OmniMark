@@ -40,9 +40,12 @@ export async function findUpdate(): Promise<string | null> {
   });
 }
 
+/** For the whole download. Without a limit, a connection that goes silent would block the app for good. */
+const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+
 /** Downloads, installs and relaunches. Rejects if any step fails. */
 export async function installUpdate(): Promise<void> {
   if (!pending) throw new Error('no update is pending');
-  await pending.downloadAndInstall();
+  await pending.downloadAndInstall(undefined, { timeout: DOWNLOAD_TIMEOUT_MS });
   await relaunch();
 }
