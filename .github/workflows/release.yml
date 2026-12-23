@@ -89,7 +89,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf cmake libclang-dev
       - name: Fetch pdfium (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -97,6 +97,15 @@ jobs:
       - name: Fetch pdfium (macOS/Linux)
         if: runner.os != 'Windows'
         run: bash scripts/fetch-pdfium.sh ${{ matrix.pdfium }}
+      - name: Build the speech engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+      - name: Build the speech engine (macOS/Linux)
+        if: runner.os != 'Windows'
+        run: bash scripts/build-audio-helper.sh ${{ matrix.target }}
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -121,20 +130,9 @@ jobs:
           prerelease: false
           includeUpdaterJson: true
           args: ${{ matrix.args }}
-      - name: Check macOS code signatures
-        # A library macOS will not load only shows up when a PDF is opened, so check the bundle
-        # here: pdfium must carry a signature and the app must not use the Hardened Runtime.
-        if: runner.os == 'macOS'
-        run: |
-          app="target/${{ matrix.target }}/release/bundle/macos/OmniMark.app"
-          lib="${app}/Contents/Resources/pdfium/libpdfium.dylib"
-          codesign --verify --strict --verbose=2 "${lib}"
-          codesign --verify --deep --strict --verbose=2 "${app}"
-          if codesign -dv "${app}" 2>&1 | grep -q '(runtime)'; then
-            echo "the app is signed with the Hardened Runtime; ad-hoc signed pdfium will not load" >&2
-            exit 1
-          fi
-          lipo -info "${lib}"
+      - name: Check the package
+        shell: bash
+        run: bash scripts/check-bundle.sh ${{ matrix.target }}
 
   verify:
     # latest.json is merged by every platform job; check that no platform was lost to a race.

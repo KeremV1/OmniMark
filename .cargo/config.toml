@@ -1,5 +1,13 @@
 # Read by whisper-rs-sys, which passes GGML_* and CMAKE_* on to CMake.
 [env]
-# Build for every AVX2 processor, not for the one that compiles.
+# Build for every AVX2 processor, not for the one that compiles. ggml turns these instructions off
+# by itself when cross-compiling (the x64 macOS build on an arm64 machine), so name them all; other
+# architectures ignore them. Keep in step with `cpu_supported` in crates/omnimark-audio.
 GGML_NATIVE = "OFF"
-CMAKE_PROJECT_INCLUDE = { value = "crates/omnimark-audio/cmake/msvc-optimize.cmake", relative = true }
+GGML_SSE42 = "ON"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_BMI2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+CMAKE_PROJECT_INCLUDE = { value = "crates/omnimark-audio/cmake/engine-flags.cmake", relative = true }

@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf cmake libclang-dev
       - name: Fetch pdfium (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -39,6 +39,26 @@ jobs:
       - name: Fetch pdfium (macOS/Linux)
         if: runner.os != 'Windows'
         run: bash scripts/fetch-pdfium.sh
+      - name: Build the speech engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # bindgen in the build below and in the cargo steps after it needs libclang.
+          $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+          "LIBCLANG_PATH=$env:LIBCLANG_PATH" >> $env:GITHUB_ENV
+          powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+          exit $LASTEXITCODE
+      - name: Build the speech engine (macOS/Linux)
+        if: runner.os != 'Windows'
+        run: bash scripts/build-audio-helper.sh
+      - name: Cache the speech test model
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ggml-tiny-q5_1.bin
+          key: whisper-tiny-81871056
+      - name: Fetch the speech test model
+        shell: bash
+        run: bash scripts/fetch-test-model.sh "$RUNNER_TEMP/ggml-tiny-q5_1.bin"
       - run: npm ci
       - run: npm run build
       - name: Cache ocrs models
@@ -54,6 +74,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
         env:
+          OMNIMARK_AUDIO_TEST_MODEL: ${{ runner.temp }}/ggml-tiny-q5_1.bin
           OMNIMARK_OCR_MODELS: ${{ runner.temp }}/ocr-models
       - run: cargo test -p omnimark-core --features ocr,ocr-windows
         env:
