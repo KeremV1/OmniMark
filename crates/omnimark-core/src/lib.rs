@@ -2,9 +2,12 @@
 
 pub mod archive;
 pub mod assets;
+pub mod audio;
 pub mod cancel;
 pub mod detect;
 pub mod document;
+#[cfg(any(feature = "ocr", feature = "audio"))]
+pub mod download;
 pub mod error;
 pub mod formats;
 pub mod info;

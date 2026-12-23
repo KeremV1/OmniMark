@@ -22,10 +22,12 @@ export interface QueueState {
   items: QueueItem[];
   running: boolean;
   filter: Filter;
+  /** A speech model is installed; without one, audio items wait. */
+  audioReady: boolean;
 }
 
 export function emptyQueue(): QueueState {
-  return { items: [], running: false, filter: 'all' };
+  return { items: [], running: false, filter: 'all', audioReady: false };
 }
 
 export function addEntries(state: QueueState, entries: FileEntry[]): QueueState {
@@ -43,6 +45,7 @@ export function addEntries(state: QueueState, entries: FileEntry[]): QueueState 
       selected: e.supported,
       progress: 0,
       warnings: [],
+      error: e.error ?? undefined,
     });
   }
   return { ...state, items: [...state.items, ...added] };
@@ -77,11 +80,28 @@ export function setAllSelected(state: QueueState, value: boolean): QueueState {
   return mapItems(state, (i) => (i.status === 'unsupported' ? i : { ...i, selected: value }));
 }
 
+export function setAudioReady(state: QueueState, audioReady: boolean): QueueState {
+  return state.audioReady === audioReady ? state : { ...state, audioReady };
+}
+
+/** An audio item that waits for the user to choose a speech model. */
+export function needsModel(state: QueueState, item: QueueItem): boolean {
+  return item.kind === 'audio' && !state.audioReady && (item.status === 'pending' || item.status === 'cancelled');
+}
+
+function startable(state: QueueState, item: QueueItem): boolean {
+  return item.status !== 'unsupported' && item.status !== 'converting' && (item.kind !== 'audio' || state.audioReady);
+}
+
+/** Those of `paths` that can be (re)converted now, in queue order. */
+export function startablePaths(state: QueueState, paths: string[]): string[] {
+  const wanted = new Set(paths);
+  return state.items.filter((i) => wanted.has(i.path) && startable(state, i)).map((i) => i.path);
+}
+
 /** Selected files that can be (re)converted now, in queue order. */
 export function convertiblePaths(state: QueueState): string[] {
-  return state.items
-    .filter((i) => i.selected && i.status !== 'unsupported' && i.status !== 'converting')
-    .map((i) => i.path);
+  return state.items.filter((i) => i.selected && startable(state, i)).map((i) => i.path);
 }
 
 /** Resets the given files to pending and marks the queue as running. */
@@ -136,6 +156,9 @@ export function applyEvent(state: QueueState, event: ConvertEvent): QueueState {
         error: undefined,
       });
     case 'fileFailed':
+      if (event.data.kind === 'modelRequired') {
+        return setAudioReady(patch(state, event.data.path, { status: 'pending', progress: 0 }), false);
+      }
       return patch(state, event.data.path, {
         status: 'failed',
         error: { kind: event.data.kind, message: event.data.message },
@@ -150,6 +173,11 @@ export function applyEvent(state: QueueState, event: ConvertEvent): QueueState {
 /** A finished item whose output is one Markdown file (everything except a folder or zip result). */
 export function previewable(item: QueueItem): boolean {
   return item.status === 'done' && !!item.output && (!item.zip || item.zip.mode === 'single');
+}
+
+/** The details dialog has more to say about this item than its row. */
+export function hasDetails(item: QueueItem): boolean {
+  return item.error !== undefined || item.warnings.length > 0;
 }
 
 export function counts(state: QueueState): { all: number; done: number; failed: number; pending: number } {

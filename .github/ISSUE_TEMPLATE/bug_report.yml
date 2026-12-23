@@ -39,6 +39,7 @@ body:
         - PPTX
         - HTML
         - Image (OCR)
+        - Audio
         - CSV / text / JSON / XML
         - ZIP
         - Other

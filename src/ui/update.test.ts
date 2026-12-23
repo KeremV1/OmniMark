@@ -39,6 +39,15 @@ describe('footer update notice', () => {
     expect(updateNotice({ version: '0.3.0', phase: 'failed' })).toMatchObject({ textKey: 'update.failed', busy: false });
   });
 
+  it('waits while work runs that the restart would end, and comes back afterwards', () => {
+    for (const phase of ['available', 'failed'] as const) {
+      expect(updateNotice({ version: '0.3.0', phase }, true)).toBeNull();
+      expect(updateNotice({ version: '0.3.0', phase }, false)).not.toBeNull();
+    }
+    // An install that already runs stays in view.
+    expect(updateNotice({ version: '0.3.0', phase: 'installing' }, true)).toMatchObject({ busy: true });
+  });
+
   it('renders the version into the text', async () => {
     await loadLang('en');
     expect(t('update.available', { version: '0.3.0' })).toBe('Update available (v0.3.0)');

@@ -19,13 +19,21 @@ export type FileKind =
 /** Error kinds from the core (`ErrorKind`) plus the app-level ones (`AppError`). */
 export type ErrorKind =
   | 'unsupported'
+  | 'unsupportedAudio'
+  | 'unsupportedOpus'
   | 'corrupt'
   | 'encrypted'
   | 'tooLarge'
   | 'cancelled'
   | 'io'
   | 'missingComponent'
+  | 'modelRequired'
+  | 'modelUnusable'
+  | 'outOfMemory'
+  | 'unsupportedCpu'
+  | 'engineFailed'
   | 'busy'
+  | 'downloadBusy'
   | 'invalidPath';
 
 export interface AppError {
@@ -39,6 +47,8 @@ export interface FileEntry {
   kind: FileKind;
   size: number;
   supported: boolean;
+  /** Why it is not supported, where there is more to say than that. */
+  error?: AppError | null;
 }
 
 export type SettingsLanguage = 'auto' | 'en' | 'tr' | 'ru' | 'de' | 'es' | 'fr' | 'pt-BR';
@@ -74,10 +84,37 @@ export interface OcrStatus {
   downloading: boolean;
 }
 
+/** The speech models, smaller one first. */
+export const AUDIO_MODELS = ['standard', 'advanced'] as const;
+export type AudioModel = (typeof AUDIO_MODELS)[number];
+
+export interface AudioModelStatus {
+  model: AudioModel;
+  sizeBytes: number;
+  installed: boolean;
+}
+
+/** Which speech models are installed and which one transcribes (`audio_status`). */
+export interface AudioStatus {
+  models: AudioModelStatus[];
+  /** `null` = none is installed. */
+  active: AudioModel | null;
+}
+
+/** Why a model download failed. */
+export type DownloadFailure = 'network' | 'diskSpace' | 'other';
+
+export interface DownloadError {
+  kind: DownloadFailure;
+  message: string;
+  /** With `diskSpace`: the free space the download asks for. */
+  neededBytes?: number;
+}
+
 export type DownloadEvent =
   | { event: 'progress'; data: { downloaded: number; total: number } }
   | { event: 'finished' }
-  | { event: 'failed'; data: { message: string } }
+  | { event: 'failed'; data: DownloadError }
   | { event: 'cancelled' };
 
 export interface OutlineHeading {
@@ -115,21 +152,25 @@ export type ConvertEvent =
   | { event: 'fileCancelled'; data: { path: string } }
   | { event: 'finished'; data: { ok: number; failed: number; cancelled: number } };
 
-/** Extensions the M1 converters accept. */
+/** Extensions the converters accept. */
 export const SUPPORTED_EXTENSIONS = [
   'pdf', 'docx', 'xlsx', 'xlsm', 'xls', 'ods', 'pptx', 'html', 'htm', 'csv', 'txt', 'md', 'markdown', 'json', 'jsonl',
   'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'zip',
+  'mp3', 'm4a', 'wav', 'flac', 'ogg',
 ];
 
 export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean }> {
   return invoke('inspect_files', { paths });
 }
 
-/** Resolves when the batch ends; rejects with an `AppError` (for example `busy`). */
-export function convert(files: string[], onEvent: (e: ConvertEvent) => void): Promise<void> {
+/**
+ * Resolves when the batch ends; rejects with an `AppError` (for example `busy`).
+ * `noSpeechText` goes into the Markdown of a recording in which nobody speaks.
+ */
+export function convert(files: string[], noSpeechText: string, onEvent: (e: ConvertEvent) => void): Promise<void> {
   const channel = new Channel<ConvertEvent>();
   channel.onmessage = onEvent;
-  return invoke('convert', { files, onEvent: channel });
+  return invoke('convert', { files, noSpeechText, onEvent: channel });
 }
 
 export function cancel(): Promise<void> {
@@ -193,13 +234,34 @@ export function ocrStatus(): Promise<OcrStatus> {
   return invoke('ocr_status');
 }
 
-/** Resolves when the download ends (see the last event for the outcome); rejects with an `AppError` (for example `busy`). */
+/** Resolves when the download ends (see the last event for the outcome); rejects with an `AppError` (for example `downloadBusy`). */
 export function downloadOcrModels(onEvent: (e: DownloadEvent) => void): Promise<void> {
   const channel = new Channel<DownloadEvent>();
   channel.onmessage = onEvent;
   return invoke('download_ocr_models', { onEvent: channel });
 }
 
+export function audioStatus(): Promise<AudioStatus> {
+  return invoke('audio_status');
+}
+
+/** Like `downloadOcrModels`; the backend has made the model active before `finished` arrives. */
+export function downloadAudioModel(model: AudioModel, onEvent: (e: DownloadEvent) => void): Promise<void> {
+  const channel = new Channel<DownloadEvent>();
+  channel.onmessage = onEvent;
+  return invoke('download_audio_model', { model, onEvent: channel });
+}
+
+export function setAudioModel(model: AudioModel): Promise<AudioStatus> {
+  return invoke('set_audio_model', { model });
+}
+
+/** Rejects with `busy` during a conversion and `downloadBusy` during a download. */
+export function deleteAudioModel(model: AudioModel): Promise<AudioStatus> {
+  return invoke('delete_audio_model', { model });
+}
+
+/** Stops the running download, OCR or speech: the backend allows only one at a time. */
 export function cancelDownload(): Promise<void> {
   return invoke('cancel_download');
 }

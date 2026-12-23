@@ -6,8 +6,9 @@ use std::path::Path;
 use ocrs::{ImageSource, OcrEngineParams};
 use rten::Model;
 
-use super::models::{ocrs_dir, verify, DETECTION_MODEL, OCRS_MODELS, RECOGNITION_MODEL};
+use super::models::{ocrs_dir, DETECTION_MODEL, OCRS_MODELS, RECOGNITION_MODEL};
 use super::{OcrEngine, OcrError, OcrImage, OcrLanguage};
+use crate::download::verify;
 
 pub struct OcrsEngine {
     engine: ocrs::OcrEngine,

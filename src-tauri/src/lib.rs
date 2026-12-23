@@ -1,3 +1,4 @@
+mod audio;
 mod commands;
 mod error;
 mod inspect;
@@ -17,7 +18,7 @@ pub struct AppState {
     pub settings_path: std::path::PathBuf,
     pub default_output_dir: std::path::PathBuf,
     pub running: Mutex<Option<omnimark_core::CancelToken>>,
-    /// Where downloaded OCR models live (`<app local data>/models`).
+    /// Where downloaded OCR and speech models live (`<app local data>/models`).
     pub models_root: std::path::PathBuf,
     pub downloading: Mutex<Option<omnimark_core::CancelToken>>,
 }
@@ -60,6 +61,9 @@ pub fn run() {
             if pdfium.is_none() {
                 log::warn!("pdfium library not found; PDF conversion is unavailable");
             }
+            let models_root = app.path().app_local_data_dir()?.join("models");
+            let root = models_root.clone();
+            std::thread::spawn(move || omnimark_core::download::remove_abandoned_parts(&root));
             app.manage(AppState {
                 registry: Arc::new(default_registry(&RegistryConfig {
                     pdfium_library: pdfium,
@@ -68,7 +72,7 @@ pub fn run() {
                 settings_path,
                 default_output_dir: default_out,
                 running: Mutex::new(None),
-                models_root: app.path().app_local_data_dir()?.join("models"),
+                models_root,
                 downloading: Mutex::new(None),
             });
             webview_mem::build_main_window(app)?;
@@ -88,7 +92,11 @@ pub fn run() {
             commands::set_settings,
             commands::ocr_status,
             commands::download_ocr_models,
-            commands::cancel_download
+            commands::cancel_download,
+            commands::audio_status,
+            commands::download_audio_model,
+            commands::set_audio_model,
+            commands::delete_audio_model
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniMark");

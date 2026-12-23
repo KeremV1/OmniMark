@@ -66,7 +66,7 @@ pub struct BatchRequest {
     pub output_dir: PathBuf,
     pub options: ConvertOptions,
     pub workers: usize,
-    /// Added to the warnings of every finished file (for example "OCR was skipped").
+    /// Added to the warnings of every finished document (for example "OCR was skipped").
     pub ocr_warning: Option<String>,
     pub zip_output: ZipOutput,
 }
@@ -80,7 +80,9 @@ enum Outcome {
 /// Smallest progress change worth an event.
 const PROGRESS_STEP: f32 = 0.01;
 
-/// Converts `request.files` with up to `request.workers` threads and reports every step through `emit`.
+/// Converts `request.files` with up to `request.workers` threads and reports every step through
+/// `emit`. Audio files run one after another on one more thread: a single one keeps all cores
+/// busy, and neither kind waits for the other.
 pub fn run_batch(
     registry: &Registry,
     request: &BatchRequest,
@@ -91,27 +93,35 @@ pub fn run_batch(
         total: request.files.len(),
     });
     let allocator = OutputAllocator::new(&request.output_dir);
-    let next = AtomicUsize::new(0);
     let (ok, failed, cancelled) = (
         AtomicUsize::new(0),
         AtomicUsize::new(0),
         AtomicUsize::new(0),
     );
-    let workers = request.workers.clamp(1, 8).min(request.files.len().max(1));
+    // Looking at a file opens it, which a cancelled batch can skip.
+    let (audio, documents): (Vec<&Path>, Vec<&Path>) = request
+        .files
+        .iter()
+        .map(PathBuf::as_path)
+        .partition(|path| !cancel.is_cancelled() && registry.reads_path(path));
+    let (next_audio, next_document) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let work = |files: &[&Path], next: &AtomicUsize| {
+        while let Some(path) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let counter = match convert_one(registry, &allocator, path, request, cancel, emit) {
+                Outcome::Ok => &ok,
+                Outcome::Failed => &failed,
+                Outcome::Cancelled => &cancelled,
+            };
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+    };
+    let workers = request.workers.clamp(1, 8).min(documents.len());
     std::thread::scope(|scope| {
+        if !audio.is_empty() {
+            scope.spawn(|| work(&audio, &next_audio));
+        }
         for _ in 0..workers {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(path) = request.files.get(index) else {
-                    break;
-                };
-                let counter = match convert_one(registry, &allocator, path, request, cancel, emit) {
-                    Outcome::Ok => &ok,
-                    Outcome::Failed => &failed,
-                    Outcome::Cancelled => &cancelled,
-                };
-                counter.fetch_add(1, Ordering::Relaxed);
-            });
+            scope.spawn(|| work(&documents, &next_document));
         }
     });
     emit(ConvertEvent::Finished {
@@ -192,14 +202,15 @@ fn convert_one(
 
     match result {
         Ok(document) => {
+            // OCR has nothing to do with a recording.
+            let ocr_warning = request
+                .ocr_warning
+                .clone()
+                .filter(|_| !registry.reads_path(path));
             emit(ConvertEvent::FileFinished {
                 path: shown,
                 output: target.markdown_path.display().to_string(),
-                warnings: document
-                    .warnings
-                    .into_iter()
-                    .chain(request.ocr_warning.clone())
-                    .collect(),
+                warnings: document.warnings.into_iter().chain(ocr_warning).collect(),
                 zip: None,
             });
             Outcome::Ok
@@ -259,8 +270,15 @@ fn report_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use omnimark_core::audio::{AudioError, AudioOptions, Segment, Transcriber, Transcript};
     use omnimark_core::formats::{default_registry, RegistryConfig};
-    use std::sync::Mutex;
+    use omnimark_core::{Converter, Document, FileInfo, Input};
+    use std::sync::mpsc::{channel, Receiver};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    /// Only reached when a test is about to fail.
+    const GIVE_UP: Duration = Duration::from_secs(20);
 
     fn collect(
         registry: &Registry,
@@ -464,5 +482,235 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    /// Calls `hear` for every file and answers with one sentence when it returns true.
+    struct FakeTranscriber<F>(F);
+
+    impl<F: Fn(&(dyn Fn(f32) + Sync)) -> bool + Send + Sync> Transcriber for FakeTranscriber<F> {
+        fn transcribe(
+            &self,
+            _: &Path,
+            cancel: &CancelToken,
+            progress: &(dyn Fn(f32) + Sync),
+        ) -> Result<Transcript, AudioError> {
+            let heard = (self.0)(progress);
+            if cancel.is_cancelled() {
+                return Err(AudioError::Cancelled);
+            }
+            assert!(heard, "gave up waiting");
+            Ok(Transcript {
+                duration_ms: 1_000,
+                segments: vec![Segment {
+                    start_ms: 0,
+                    end_ms: 900,
+                    text: "Hi.".into(),
+                }],
+                ..Transcript::default()
+            })
+        }
+    }
+
+    fn speech(
+        hear: impl Fn(&(dyn Fn(f32) + Sync)) -> bool + Send + Sync + 'static,
+    ) -> Option<AudioOptions> {
+        Some(AudioOptions {
+            transcriber: Arc::new(FakeTranscriber(hear)),
+            no_speech_text: "-".into(),
+        })
+    }
+
+    /// Writes `names` into `dir` and asks for them in that order.
+    fn audio_request(
+        dir: &Path,
+        names: &[&str],
+        audio: Option<AudioOptions>,
+        workers: usize,
+    ) -> BatchRequest {
+        let files = names.iter().map(|name| dir.join(name)).collect::<Vec<_>>();
+        for file in &files {
+            std::fs::write(file, "text").unwrap();
+        }
+        BatchRequest {
+            files,
+            output_dir: dir.join("out"),
+            options: ConvertOptions {
+                audio,
+                ..ConvertOptions::default()
+            },
+            workers,
+            ocr_warning: None,
+            zip_output: ZipOutput::default(),
+        }
+    }
+
+    fn finished(ok: usize, failed: usize, cancelled: usize) -> Option<ConvertEvent> {
+        Some(ConvertEvent::Finished {
+            ok,
+            failed,
+            cancelled,
+        })
+    }
+
+    #[test]
+    fn audio_files_are_transcribed_one_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let counts = Arc::new((Mutex::new((0usize, 0usize)), Condvar::new()));
+        let shared = counts.clone();
+        // Every call gives a second one the chance to join it.
+        let audio = speech(move |_| {
+            let (counts, changed) = &*shared;
+            let mut now = counts.lock().unwrap();
+            now.0 += 1;
+            now.1 = now.1.max(now.0);
+            changed.notify_all();
+            let wait = Duration::from_millis(200);
+            let (mut now, _) = changed
+                .wait_timeout_while(now, wait, |now| now.1 < 2)
+                .unwrap();
+            now.0 -= 1;
+            true
+        });
+        let request = audio_request(dir.path(), &["a.mp3", "b.wav", "c.txt", "d.flac"], audio, 4);
+        let registry = default_registry(&RegistryConfig::default());
+        let events = collect(&registry, &request, &CancelToken::new());
+        assert_eq!(events.first(), Some(&ConvertEvent::Started { total: 4 }));
+        assert_eq!(events.last().cloned(), finished(4, 0, 0));
+        assert_eq!(counts.0.lock().unwrap().1, 1, "most calls at the same time");
+        let text = std::fs::read_to_string(dir.path().join("out/a.md")).unwrap();
+        assert_eq!(text, "# a\n\nHi.");
+    }
+
+    #[test]
+    fn documents_finish_while_audio_is_still_being_transcribed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = channel();
+        let rx = Mutex::new(rx);
+        let audio = speech(move |_| {
+            let rx = rx.lock().unwrap();
+            (0..2).all(|_| rx.recv_timeout(GIVE_UP).is_ok())
+        });
+        let request = audio_request(dir.path(), &["a.mp3", "b.txt", "c.txt"], audio, 1);
+        let outputs = Mutex::new(Vec::new());
+        let last = Mutex::new(None);
+        run_batch(
+            &default_registry(&RegistryConfig::default()),
+            &request,
+            &CancelToken::new(),
+            &|event| {
+                if let ConvertEvent::FileFinished { path, .. } = &event {
+                    outputs.lock().unwrap().push(path.clone());
+                    let _ = tx.send(());
+                }
+                *last.lock().unwrap() = Some(event);
+            },
+        );
+        assert_eq!(last.into_inner().unwrap(), finished(3, 0, 0));
+        let expected = [1, 2, 0].map(|i: usize| request.files[i].display().to_string());
+        assert_eq!(outputs.into_inner().unwrap(), expected);
+    }
+
+    /// Accepts `.slow` files and holds them until something arrives on the channel.
+    struct SlowConverter(Mutex<Receiver<()>>);
+
+    impl Converter for SlowConverter {
+        fn name(&self) -> &'static str {
+            "slow"
+        }
+        fn accepts(&self, info: &FileInfo) -> bool {
+            info.has_extension(&["slow"])
+        }
+        fn convert(
+            &self,
+            _: &Input,
+            _: &mut ConvertContext<'_>,
+        ) -> omnimark_core::Result<Document> {
+            let waited = self.0.lock().unwrap().recv_timeout(GIVE_UP);
+            waited.map_err(ConvertError::corrupt)?;
+            Ok(Document::new("slow"))
+        }
+    }
+
+    #[test]
+    fn audio_does_not_wait_for_a_slow_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = channel();
+        let mut registry = default_registry(&RegistryConfig::default());
+        registry.register(SlowConverter(Mutex::new(rx)));
+        let request = audio_request(dir.path(), &["a.slow", "b.mp3"], speech(|_| true), 1);
+        let last = Mutex::new(None);
+        run_batch(&registry, &request, &CancelToken::new(), &|event| {
+            if matches!(event, ConvertEvent::FileFinished { .. }) {
+                let _ = tx.send(());
+            }
+            *last.lock().unwrap() = Some(event);
+        });
+        assert_eq!(last.into_inner().unwrap(), finished(2, 0, 0));
+        // The text converter takes the file over when the slow one gives up.
+        let text = std::fs::read_to_string(dir.path().join("out/a.md")).unwrap();
+        assert_eq!(text, "slow");
+    }
+
+    #[test]
+    fn cancel_stops_the_running_audio_file_and_the_waiting_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let audio = speech(|progress| {
+            progress(0.5);
+            true
+        });
+        let request = audio_request(dir.path(), &["a.mp3", "b.mp3"], audio, 2);
+        let cancel = CancelToken::new();
+        let events = Mutex::new(Vec::new());
+        run_batch(
+            &default_registry(&RegistryConfig::default()),
+            &request,
+            &cancel,
+            &|event| {
+                if matches!(event, ConvertEvent::Progress { .. }) {
+                    cancel.cancel();
+                }
+                events.lock().unwrap().push(event);
+            },
+        );
+        let events = events.into_inner().unwrap();
+        for file in &request.files {
+            let path = file.display().to_string();
+            assert!(events.contains(&ConvertEvent::FileCancelled { path }));
+        }
+        assert_eq!(events.last().cloned(), finished(0, 0, 2));
+        assert!(!dir.path().join("out/a.md").exists());
+    }
+
+    #[test]
+    fn ocr_warning_is_not_added_to_audio_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = audio_request(dir.path(), &["a.mp3", "b.txt"], speech(|_| true), 1);
+        request.ocr_warning = Some("OCR was skipped: none.".into());
+        let registry = default_registry(&RegistryConfig::default());
+        let events = collect(&registry, &request, &CancelToken::new());
+        let warned = |file: &Path| {
+            let file = file.display().to_string();
+            events.iter().any(|e| matches!(e, ConvertEvent::FileFinished { path, warnings, .. } if *path == file && !warnings.is_empty()))
+        };
+        assert!(!warned(&request.files[0]));
+        assert!(warned(&request.files[1]));
+    }
+
+    #[test]
+    fn audio_without_a_model_fails_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let request = audio_request(dir.path(), &["a.mp3", "b.txt"], None, 2);
+        let registry = default_registry(&RegistryConfig::default());
+        let events = collect(&registry, &request, &CancelToken::new());
+        let failed: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                ConvertEvent::FileFailed { path, kind, .. } => Some((path.clone(), *kind)),
+                _ => None,
+            })
+            .collect();
+        let path = request.files[0].display().to_string();
+        assert_eq!(failed, [(path, ErrorKind::ModelRequired)]);
+        assert_eq!(events.last().cloned(), finished(1, 1, 0));
     }
 }

@@ -1,5 +1,6 @@
 //! Built-in converters.
 
+pub mod audio;
 pub mod csv;
 pub mod docx;
 pub mod html;
@@ -24,7 +25,7 @@ pub struct RegistryConfig {
     pub pdfium_library: Option<PathBuf>,
 }
 
-/// Every converter except ZIP: what the entries of an archive are converted with.
+/// Every converter except audio and ZIP: what the entries of an archive are converted with.
 fn base_registry(config: &RegistryConfig) -> Registry {
     let mut registry = Registry::new();
     registry.register(pdf::PdfConverter::new(config.pdfium_library.clone()));
@@ -40,6 +41,7 @@ fn base_registry(config: &RegistryConfig) -> Registry {
 
 pub fn default_registry(config: &RegistryConfig) -> Registry {
     let mut registry = base_registry(config);
+    registry.register(audio::AudioConverter);
     // Plain `.zip` comes last: OOXML files and other specific formats win.
     registry.register(zip::ZipConverter::new(Arc::new(base_registry(config))));
     registry
@@ -51,12 +53,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn default_registry_accepts_documents_and_images_and_rejects_audio() {
+    fn default_registry_accepts_documents_images_and_audio() {
         let registry = default_registry(&RegistryConfig::default());
         for ext in [
             "pdf", "docx", "xlsx", "xlsm", "xls", "ods", "pptx", "html", "htm", "csv", "txt", "md",
             "markdown", "json", "jsonl", "zip", "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif",
-            "tiff",
+            "tiff", "mp3", "m4a", "wav", "flac", "ogg",
         ] {
             assert!(
                 registry.accepts_any(Path::new(&format!("f.{ext}")), b""),
@@ -64,9 +66,61 @@ mod tests {
             );
         }
         assert!(registry.accepts_any(Path::new("photo.jpg"), &[0xFF, 0xD8, 0xFF, 0xE0]));
-        assert!(!registry.accepts_any(
-            Path::new("song.mp3"),
-            b"ID3\x04\x00\x00\x00\x00\x00\x00\x00"
-        ));
+        assert!(!registry.accepts_any(Path::new("clip.mp4"), b"\0\0\0\x18ftypmp42\0\0\0\0"));
+        let mut opus = b"OggS".to_vec();
+        opus.resize(28, 0);
+        opus.extend_from_slice(b"OpusHead");
+        assert!(!registry.accepts_any(Path::new("voice.opus"), &opus));
+        assert!(!registry.accepts_any(Path::new("voice.ogg"), &opus));
+        let mut theora = b"OggS".to_vec();
+        theora.resize(28, 0);
+        theora.extend_from_slice(b"\x80theora");
+        assert!(!registry.accepts_any(Path::new("clip.ogv"), &theora));
+        assert!(!registry.accepts_any(Path::new("clip.ogg"), &theora));
+        // Audio inside an archive is skipped.
+        assert!(!base_registry(&RegistryConfig::default()).accepts_any(Path::new("a.mp3"), b""));
+    }
+
+    #[test]
+    fn documents_with_an_audio_name_are_not_audio() {
+        let registry = default_registry(&RegistryConfig::default());
+        let dir = tempfile::tempdir().unwrap();
+        let fixtures =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/markitdown/files");
+        let copy = |from: &str, to: &str| {
+            let path = dir.path().join(to);
+            std::fs::copy(fixtures.join(from), &path).unwrap();
+            path
+        };
+        assert!(registry.reads_path(&copy("test.mp3", "talk.mp3")));
+        assert!(registry.reads_path(&copy("test.mp3", "no-extension")));
+        assert!(!registry.reads_path(&copy("test.pdf", "paper.mp3")));
+        assert!(!registry.reads_path(&copy("test.pdf", "paper.pdf")));
+        assert!(!registry.reads_path(&dir.path().join("missing.mp3")));
+
+        let docx = copy("test.docx", "letter.wav");
+        assert!(!registry.reads_path(&docx));
+        let mut ctx = crate::ConvertContext {
+            options: &crate::ConvertOptions::default(),
+            assets: &mut crate::assets::NullAssetSink,
+            cancel: &crate::CancelToken::new(),
+            progress: &|_| {},
+        };
+        assert!(registry.convert_file(&docx, &mut ctx).is_ok());
+
+        let avi = dir.path().join("film.mp3");
+        std::fs::write(&avi, b"RIFF\0\0\0\0AVI LIST\0\0\0\0").unwrap();
+        assert!(!registry.reads_path(&avi));
+
+        // Text says nothing: a damaged recording must fail as audio. Neither does the MP4 family,
+        // whose brands many voice recorders use.
+        for (name, bytes) in [
+            ("broken.wav", b"just text".as_slice()),
+            ("memo.m4a", b"\0\0\0\x18ftypmp42\0\0\0\0"),
+        ] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(registry.reads_path(&path), "{name}");
+        }
     }
 }

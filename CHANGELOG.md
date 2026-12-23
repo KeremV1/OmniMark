@@ -6,6 +6,41 @@ All notable changes to OmniMark are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+### Added
+
+- Audio transcription: OmniMark writes the speech in a recording (`.mp3`, `.m4a`, `.wav`, `.flac` or
+  `.ogg` with Vorbis audio) to a Markdown file. The spoken language is detected automatically.
+  In recordings of 5 minutes or more, every paragraph starts with its time.
+- Two speech models to choose from. **Standard** (190 MB) gives quick results, takes up little space
+  and is ideal for English and Spanish. **Advanced** (574 MB) gives the most detailed results in every
+  language and takes longer on long recordings. You can download, switch and delete them in
+  Settings > Audio.
+- Transcription runs on your computer, and your recordings never leave it. A model is downloaded only
+  when you press Download; after that, no internet connection is needed.
+- Command-line tool (built from source): `models fetch whisper-standard`,
+  `models fetch whisper-advanced` and `convert --audio-model`.
+
+Not supported: Opus audio (used by WhatsApp and Telegram voice messages), video files, and audio
+files inside ZIP archives.
+
+Transcription needs one of the two models. On Intel and AMD computers it also needs a processor with
+AVX2, which some older or low-cost models lack; everything else in OmniMark works without it. On a Mac
+it needs macOS 11 or later.
+
+### Changed
+
+- Model downloads no longer fail on a slow connection. They give up only when the server sends
+  nothing for a minute, and they check the free disk space first.
+
+### Fixed
+
+- Installing an update no longer interrupts a running conversion. The update is offered again when
+  the work is done, and no new work starts while it is being installed.
+- The warnings of a converted file can be read: press the warning count in its row, or choose Details
+  in its menu.
+
 ## [0.2.1] - 2026-11-01
 
 ### Fixed
@@ -35,7 +70,8 @@ First public beta.
 - Interface in English, Türkçe, Русский, Deutsch, Español, Français and Português (Brasil).
 - Automatic update check, which can be turned off in Settings.
 
-[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KeremV1/OmniMark/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KeremV1/OmniMark/releases/tag/v0.2.0
 [#1]: https://github.com/KeremV1/OmniMark/issues/1

@@ -1,0 +1,18 @@
+[package]
+name = "omnimark-audio"
+description = "OmniMark speech engine: turns one audio file into timed text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+omnimark-core = { path = "../omnimark-core" }
+serde_json.workspace = true
+num_cpus.workspace = true
+symphonia.workspace = true
+whisper-rs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

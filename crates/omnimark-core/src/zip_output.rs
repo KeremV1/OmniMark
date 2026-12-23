@@ -592,6 +592,59 @@ mod tests {
     }
 
     #[test]
+    fn audio_in_an_archive_is_skipped_and_never_read_from_disk() {
+        use crate::audio::{AudioError, AudioOptions, Transcriber, Transcript};
+
+        struct Never;
+        impl Transcriber for Never {
+            fn transcribe(
+                &self,
+                path: &Path,
+                _: &CancelToken,
+                _: &(dyn Fn(f32) + Sync),
+            ) -> std::result::Result<Transcript, AudioError> {
+                // `path` is a name inside the archive; on disk it could be some other file.
+                panic!("asked to transcribe {}", path.display());
+            }
+        }
+        let audio = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/markitdown/files/test.mp3"),
+        )
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let zip_path = tmp.path().join("mixed.zip");
+        std::fs::write(
+            &zip_path,
+            build(&[
+                ("note.txt", b"text"),
+                ("talk.mp3", &audio),
+                ("talk", &audio),
+            ]),
+        )
+        .unwrap();
+        for transcriber in [None, Some(Never)] {
+            let options = ConvertOptions {
+                audio: transcriber.map(|t| AudioOptions {
+                    transcriber: std::sync::Arc::new(t),
+                    no_speech_text: "-".into(),
+                }),
+                ..ConvertOptions::default()
+            };
+            for mode in [ZipOutput::Folder, ZipOutput::Single, ZipOutput::Zip] {
+                let written = run(mode, &tmp.path().join("out"), &zip_path, &options)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!((written.converted, written.skipped), (1, 2), "{mode:?}");
+                assert_eq!(
+                    written.warnings,
+                    ["2 files in the archive are of an unsupported format and were skipped: talk.mp3, talk."]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_archive_without_convertible_files_fails_and_leaves_nothing() {
         let tmp = tempfile::tempdir().unwrap();
         let zip_path = tmp.path().join("junk.zip");

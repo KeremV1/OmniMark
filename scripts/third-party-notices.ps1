@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Regenerates THIRD-PARTY-NOTICES.md (Rust crates, npm production packages, pdfium).
+  Regenerates THIRD-PARTY-NOTICES.md (Rust crates, npm production packages, pdfium, whisper.cpp).
 
 .DESCRIPTION
   Requirements: `cargo install cargo-about --locked --features cli`, Node.js, and an installed
@@ -19,7 +19,7 @@ Set-Location $root
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) 'omnimark-rust-notices.md'
 
-cargo about generate -m src-tauri/Cargo.toml -c scripts/licenses/about.toml scripts/licenses/about.hbs -o $tmp
+cargo about generate --locked --workspace -m Cargo.toml -c scripts/licenses/about.toml scripts/licenses/about.hbs -o $tmp
 if ($LASTEXITCODE -ne 0) { throw 'cargo about failed' }
 $npm = (node scripts/licenses/npm-notices.mjs $NodeModules) -join "`n"
 if ($LASTEXITCODE -ne 0) { throw 'npm notices failed' }
@@ -48,5 +48,24 @@ foreach ($f in $files) {
   [void]$sb.AppendLine('```')
   [void]$sb.AppendLine('')
 }
+# whisper.cpp is compiled in through whisper-rs-sys, whose own license does not cover it.
+$metadata = cargo metadata --locked --format-version 1
+if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
+$sys = ($metadata | ConvertFrom-Json).packages | Where-Object name -eq 'whisper-rs-sys'
+$whisper = Join-Path (Split-Path -Parent $sys.manifest_path) 'whisper.cpp/LICENSE'
+[void]$sb.AppendLine('## whisper.cpp and ggml')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('The speech engine contains [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and ggml (MIT).')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('```text')
+[void]$sb.AppendLine([System.IO.File]::ReadAllText($whisper, $utf8).Trim())
+[void]$sb.AppendLine('```')
+[void]$sb.AppendLine('')
+# Named in comments of the ggml sources (ops.cpp, vec.h, ggml-impl.h). Check again after an update.
+[void]$sb.AppendLine('Some functions in ggml are adapted from other projects. They are used under the same MIT license text, with these copyright notices:')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('- [YaRN](https://github.com/jquesnelle/yarn): Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng')
+[void]$sb.AppendLine('- [Arm Optimized Routines](https://github.com/ARM-software/optimized-routines): Copyright (c) 1999-2022, Arm Limited')
+[void]$sb.AppendLine('- [FP16](https://github.com/Maratyszcza/FP16): Copyright (c) 2017 Facebook Inc., Copyright (c) 2017 Georgia Institute of Technology, Copyright 2019 Google LLC')
 [System.IO.File]::WriteAllText((Join-Path $root 'THIRD-PARTY-NOTICES.md'), ($sb.ToString() -replace "`r`n", "`n"), $utf8)
 Write-Host 'Wrote THIRD-PARTY-NOTICES.md'

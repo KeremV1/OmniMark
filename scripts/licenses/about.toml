@@ -17,6 +17,7 @@ accepted = [
     "0BSD",
     "OpenSSL",
     "MPL-2.0",
+    "Unlicense",
     "CDLA-Permissive-2.0",
 ]
 targets = [
@@ -27,6 +28,8 @@ targets = [
 ]
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
+# OmniMark's own crates are not third-party software.
+private = { ignore = true }
 workarounds = ["ring"]
 
 # nom-exif ships a license-file instead of an SPDX field; its LICENSE is MIT.

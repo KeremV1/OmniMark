@@ -1,0 +1,65 @@
+name: Package check
+# Builds the installers without publishing anything and starts the speech engine from inside them.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['m3/**']
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows x64, os: windows-latest, pdfium: win-x64, args: --bundles nsis }
+          - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, args: --bundles app }
+          - { name: macOS x64, os: macos-latest, pdfium: mac-x64, target: x86_64-apple-darwin, args: --bundles app }
+          - { name: Linux x64, os: ubuntu-22.04, pdfium: linux-x64, args: '--bundles appimage,deb' }
+    name: Package (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Cargo does not rebuild whisper.cpp when its flags change, so they are part of the key.
+          key: package-${{ matrix.pdfium }}-${{ hashFiles('.cargo/config.toml', 'crates/omnimark-audio/cmake/**') }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf cmake libclang-dev
+      - name: Native parts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LIBCLANG_PATH: C:\Program Files\LLVM\bin
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/fetch-pdfium.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+          exit $LASTEXITCODE
+      - name: Native parts (macOS/Linux)
+        if: runner.os != 'Windows'
+        run: |
+          bash scripts/fetch-pdfium.sh ${{ matrix.pdfium }}
+          bash scripts/build-audio-helper.sh ${{ matrix.target }}
+      - run: npm ci
+      - name: Build the package
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+        run: |
+          echo '{"bundle":{"createUpdaterArtifacts":false}}' > no-updater.json
+          npm run tauri build -- ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ matrix.args }} --config no-updater.json
+      - name: Check the package
+        shell: bash
+        run: bash scripts/check-bundle.sh ${{ matrix.target }}

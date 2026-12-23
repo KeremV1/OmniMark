@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
+use omnimark_core::audio::models::AudioModel;
 use omnimark_core::ocr::EngineConfig;
 use omnimark_core::zip_output::ZipOutput;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +31,21 @@ pub struct OcrSettings {
     pub enabled: bool,
 }
 
+/// Speech settings. Only the commands for the speech models change them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AudioSettings {
+    /// The model the user chose; another installed one is used when its file is missing.
+    #[serde(deserialize_with = "model_or_none")]
+    pub model: Option<AudioModel>,
+}
+
+/// A value of the wrong type counts as "not chosen", so it does not reset the other settings.
+fn model_or_none<'de, D: Deserializer<'de>>(input: D) -> Result<Option<AudioModel>, D::Error> {
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// Missing fields take their defaults, so an older or partial file keeps the fields it has
 /// (an empty output folder is replaced in `sanitized`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +56,7 @@ pub struct Settings {
     pub workers: usize,
     pub language: Language,
     pub ocr: OcrSettings,
+    pub audio: AudioSettings,
     /// The first-run card was answered; missing in old files, so they see it once.
     pub onboarded: bool,
     /// What a converted `.zip` becomes: a folder tree (default), one combined file or a zip.
@@ -86,6 +103,7 @@ impl Settings {
             workers: default_workers(),
             language: Language::Auto,
             ocr: OcrSettings::default(),
+            audio: AudioSettings::default(),
             onboarded: false,
             zip_output: ZipOutput::default(),
             check_updates: true,
@@ -322,5 +340,33 @@ mod tests {
             .unwrap()
             .contains(r#""checkUpdates": false"#));
         assert!(!Settings::load(&path, dir.path()).check_updates);
+    }
+
+    #[test]
+    fn the_speech_model_is_unset_in_old_files_and_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"outputDir": "/x", "workers": 2}"#).unwrap();
+        let old = Settings::load(&path, dir.path());
+        assert_eq!((old.audio.model, old.workers), (None, 2));
+        for model in [None, Some(AudioModel::Standard), Some(AudioModel::Advanced)] {
+            let mut s = Settings::defaults(dir.path());
+            s.audio.model = model;
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path, dir.path()), s);
+        }
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains(r#""model": "advanced""#));
+    }
+
+    #[test]
+    fn an_unknown_speech_model_keeps_the_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for model in [r#""huge""#, "7", r#"{"name": "x"}"#] {
+            let text = format!(r#"{{"workers": 3, "audio": {{"model": {model}, "x": 1}}}}"#);
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(Settings::load(&path, dir.path()).workers, 3, "{model}");
+        }
     }
 }

@@ -1,6 +1,7 @@
 //! Converter registry: tries every file-type guess against every converter in priority order.
 
 use std::collections::HashSet;
+use std::io::Read;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
@@ -14,6 +15,9 @@ use crate::markdown::normalize;
 
 #[cfg(test)]
 use crate::error::ErrorKind;
+
+/// Enough of a file to tell its type.
+const HEAD_BYTES: u64 = 64 * 1024;
 
 /// Lower values are tried first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,6 +37,13 @@ pub trait Converter: Send + Sync {
 
     /// Quick decision from the guess alone; must not read the file.
     fn accepts(&self, info: &FileInfo) -> bool;
+
+    /// True when the converter reads the file itself from `Input::path`. It then gets only the
+    /// first bytes in `Input::bytes`, and the file size limit does not apply. Such a converter runs
+    /// only through `Registry::convert_file`.
+    fn reads_path(&self) -> bool {
+        false
+    }
 
     fn convert(&self, input: &Input, ctx: &mut ConvertContext<'_>) -> Result<Document>;
 }
@@ -78,13 +89,32 @@ impl Registry {
             .any(|info| self.converters.iter().any(|c| c.accepts(info)))
     }
 
+    /// The first matching converter, if it reads the file itself.
+    fn path_converter(&self, path: &Path, head: &[u8]) -> Option<&dyn Converter> {
+        detect::guesses(path, head)
+            .iter()
+            .find_map(|info| self.converters.iter().find(|c| c.accepts(info)))
+            .map(|converter| converter.as_ref())
+            .filter(|converter| converter.reads_path())
+    }
+
+    /// True for files that `convert_file` does not load into memory (audio).
+    pub fn reads_path(&self, path: &Path) -> bool {
+        read_head(path).is_ok_and(|head| self.path_converter(path, &head).is_some())
+    }
+
+    /// Converts bytes in memory. `input.path` may be only a name (an entry of an archive), so
+    /// converters that read the path are left out.
     pub fn convert(&self, input: &Input, ctx: &mut ConvertContext<'_>) -> Result<Document> {
         ctx.check_cancel()?;
         let mut tried = HashSet::new();
         let mut first_error = None;
         for info in detect::guesses(&input.path, &input.bytes) {
             for converter in &self.converters {
-                if tried.contains(converter.name()) || !converter.accepts(&info) {
+                if converter.reads_path()
+                    || tried.contains(converter.name())
+                    || !converter.accepts(&info)
+                {
                     continue;
                 }
                 tried.insert(converter.name());
@@ -104,6 +134,17 @@ impl Registry {
     }
 
     pub fn convert_file(&self, path: &Path, ctx: &mut ConvertContext<'_>) -> Result<Document> {
+        let head = read_head(path)?;
+        if let Some(converter) = self.path_converter(path, &head) {
+            ctx.check_cancel()?;
+            let input = Input {
+                path: path.to_path_buf(),
+                bytes: head,
+            };
+            let mut document = converter.convert(&input, ctx)?;
+            document.markdown = normalize(&document.markdown);
+            return Ok(document);
+        }
         let size = std::fs::metadata(path)?.len();
         let limit = ctx.options.max_file_size;
         if size > limit {
@@ -117,7 +158,19 @@ impl Registry {
             },
             ctx,
         )
+        .map_err(|error| match error {
+            ConvertError::Unsupported => detect::refusal(path, &head),
+            error => error,
+        })
     }
+}
+
+fn read_head(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    std::fs::File::open(path)?
+        .take(HEAD_BYTES)
+        .read_to_end(&mut head)?;
+    Ok(head)
 }
 
 /// Converts one file; a panic inside a converter fails only this file.

@@ -1,14 +1,17 @@
 import { getLang, type MessageKey, t, warningsLabel, zipSummaryLabel } from '../i18n';
 import { formatBytes } from '../platform';
-import { previewable, type QueueItem, selectionState, visibleItems } from '../queue';
+import { hasDetails, needsModel, previewable, type QueueItem, selectionState, startablePaths, visibleItems } from '../queue';
 import type { Actions, View } from './context';
-import { h, icons, setText, svg, toggleAttr } from './dom';
+import { h, icons, keepFocus, setText, svg, toggleAttr } from './dom';
+import { errorText } from './errors';
 
 export interface List {
   el: HTMLElement;
   update(view: View): void;
   /** True while keyboard focus is inside the list (Delete removes the selection then). */
   hasFocus(): boolean;
+  /** Focuses the main button of a row, or its menu button when it has none. */
+  focusRow(path: string): void;
   /** Closes the row menu; returns whether one was open. */
   closeMenu(): boolean;
   /** Removes the global listeners, the ResizeObserver and the menu element. */
@@ -107,10 +110,11 @@ export function createList(actions: Actions): List {
     const primary = h('button', { class: 'btn-link', type: 'button' }) as HTMLButtonElement;
     primary.addEventListener('click', () => {
       const it = itemOf(item.path);
-      if (it?.status === 'done') {
+      if (it && current && needsModel(current.queue, it)) actions.chooseAudioModel(it.path);
+      else if (it?.status === 'done') {
         if (previewable(it)) actions.openPreview(it.path);
         else if (it.output) actions.reveal(it.output);
-      } else if (it?.status === 'failed') actions.showDetails(it.path);
+      } else if (it && hasDetails(it)) actions.showDetails(it.path);
     });
     const more = h(
       'button',
@@ -150,7 +154,7 @@ export function createList(actions: Actions): List {
     return row;
   }
 
-  function updateRow(row: Row, item: QueueItem): void {
+  function updateRow(row: Row, item: QueueItem, waitsForModel: boolean): void {
     row.el.className = `row is-${item.status}`;
     row.el.setAttribute('aria-selected', String(item.selected));
     row.check.checked = item.selected;
@@ -159,15 +163,15 @@ export function createList(actions: Actions): List {
     row.name.title = item.path;
     setText(row.kind, t(`kind.${item.kind}` as MessageKey));
     setText(row.size, formatBytes(item.size, getLang()));
-    renderStatus(row, item);
+    renderStatus(row, item, waitsForModel);
 
     const doneKey = previewable(item) ? 'action.preview' : 'action.reveal';
-    const primaryKey = item.status === 'done' ? doneKey : item.status === 'failed' ? 'action.details' : null;
-    row.primary.hidden = primaryKey === null;
+    const primaryKey = waitsForModel ? 'action.chooseModel' : item.status === 'done' ? doneKey : hasDetails(item) ? 'action.details' : null;
+    keepFocus(row.el, () => (row.primary.hidden = primaryKey === null), [row.more]);
     if (primaryKey) setText(row.primary, t(primaryKey));
   }
 
-  function renderStatus(row: Row, item: QueueItem): void {
+  function renderStatus(row: Row, item: QueueItem, waitsForModel: boolean): void {
     if (item.status === 'converting') {
       if (row.statusKey !== 'converting' || !row.bar) {
         const fill = h('span', { class: 'bar-fill' });
@@ -198,9 +202,13 @@ export function createList(actions: Actions): List {
       return;
     }
     row.bar = undefined;
-    const key = `${item.status}|${item.error?.kind ?? ''}|${item.warnings.length}|${item.zip?.converted ?? ''}/${item.zip?.skipped ?? ''}|${getLang()}`;
+    const key = `${waitsForModel ? 'model' : item.status}|${item.error?.kind ?? ''}|${item.warnings.length}|${item.zip?.converted ?? ''}/${item.zip?.skipped ?? ''}|${getLang()}`;
     if (key === row.statusKey) return;
     row.statusKey = key;
+    if (waitsForModel) {
+      row.status.replaceChildren(h('span', { class: 'muted' }, t('status.modelRequired')));
+      return;
+    }
     switch (item.status) {
       case 'pending':
         row.status.replaceChildren(h('span', { class: 'muted' }, t('status.pending')));
@@ -209,7 +217,11 @@ export function createList(actions: Actions): List {
         row.status.replaceChildren(h('span', { class: 'muted' }, t('status.cancelled')));
         break;
       case 'unsupported':
-        row.status.replaceChildren(h('span', { class: 'muted', title: t('status.unsupportedLater') }, t('status.unsupportedLater')));
+        row.status.replaceChildren(h('span', { class: 'muted state-short' }, t('status.unsupported')));
+        if (item.error) {
+          const reason = errorText(item.error);
+          row.status.append(h('span', { class: 'muted reason', title: reason }, reason));
+        }
         break;
       case 'done':
         row.status.replaceChildren(h('span', { class: 'state state-done' }, svg(icons.check, 'state-icon'), t('status.done')));
@@ -217,7 +229,8 @@ export function createList(actions: Actions): List {
           row.status.append(h('span', { class: 'muted' }, zipSummaryLabel(item.zip.converted, item.zip.skipped)));
         }
         if (item.warnings.length > 0) {
-          row.status.append(h('span', { class: 'warn-count' }, warningsLabel(item.warnings.length)));
+          const { path } = item;
+          row.status.append(h('button', { class: 'btn-link warn-count', type: 'button', onclick: () => actions.showDetails(path) }, warningsLabel(item.warnings.length)));
         }
         break;
       case 'failed': {
@@ -236,6 +249,8 @@ export function createList(actions: Actions): List {
       current = view;
       const items = visibleItems(view.queue);
       const seen = new Set<string>();
+      // "Choose model" is wider than the other row buttons.
+      el.classList.toggle('needs-model', items.some((i) => needsModel(view.queue, i)));
       let prev: Element | null = null;
       for (const item of items) {
         seen.add(item.path);
@@ -244,7 +259,7 @@ export function createList(actions: Actions): List {
           row = createRow(item);
           rows.set(item.path, row);
         }
-        updateRow(row, item);
+        updateRow(row, item, needsModel(view.queue, item));
         const expected: Element | null = prev ? prev.nextElementSibling : body.firstElementChild;
         if (expected !== row.el) body.insertBefore(row.el, expected);
         prev = row.el;
@@ -265,6 +280,10 @@ export function createList(actions: Actions): List {
     },
     hasFocus() {
       return el.contains(document.activeElement);
+    },
+    focusRow(path) {
+      const row = rows.get(path);
+      if (row) (row.primary.hidden ? row.more : row.primary).focus();
     },
     closeMenu() {
       return menu.close();
@@ -301,8 +320,9 @@ export function bindMenuDismissal(doc: EventTarget, win: EventTarget, signal: Ab
 function createMenu(actions: Actions, view: () => View | null, signal: AbortSignal): Menu {
   const showFile = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.showFile')) as HTMLButtonElement;
   const retry = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.retry')) as HTMLButtonElement;
+  const details = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.details')) as HTMLButtonElement;
   const remove = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.removeFromList')) as HTMLButtonElement;
-  const el = h('div', { class: 'menu', role: 'menu', hidden: true }, showFile, retry, remove);
+  const el = h('div', { class: 'menu', role: 'menu', hidden: true }, showFile, details, retry, remove);
   document.body.append(el);
 
   let path: string | null = null;
@@ -317,9 +337,11 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
       close();
       return;
     }
-    const running = view()?.queue.running ?? false;
+    const current = view();
+    const queue = current?.queue;
     showFile.disabled = false;
-    retry.disabled = running || it.status === 'unsupported' || it.status === 'converting';
+    details.hidden = !hasDetails(it);
+    retry.disabled = !queue || queue.running || current.audio.updating !== null || startablePaths(queue, [it.path]).length === 0;
     remove.disabled = it.status === 'converting';
   }
 
@@ -336,7 +358,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
   }
 
   function enabledItems(): HTMLButtonElement[] {
-    return [showFile, retry, remove].filter((b) => !b.disabled);
+    return [showFile, details, retry, remove].filter((b) => !b.disabled && !b.hidden);
   }
 
   function open(p: string, a: HTMLElement): void {
@@ -373,6 +395,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
     close();
     if (it) actions.reveal(it.status === 'done' && it.output ? it.output : it.path);
   });
+  details.addEventListener('click', () => run((p) => actions.showDetails(p)));
   retry.addEventListener('click', () => run((p) => actions.convertPaths([p])));
   remove.addEventListener('click', () => run((p) => actions.removePath(p)));
 

@@ -28,6 +28,9 @@ dist-ssr
 .vscode/*
 !.vscode/extensions.json
 
+# Speech engine built by scripts/build-audio-helper
+src-tauri/binaries/
+
 # Tauri build output
 src-tauri/gen/
 shots/

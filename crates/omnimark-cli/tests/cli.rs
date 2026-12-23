@@ -98,8 +98,16 @@ fn models_list_reports_missing_files() {
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("text-detection.onnx") && stdout.contains("text-recognition.onnx"));
-    assert_eq!(stdout.matches("missing").count(), 2, "{stdout}");
+    assert_eq!(stdout.matches("missing").count(), 4, "{stdout}");
+    assert!(stdout.contains("whisper-standard") && stdout.contains("whisper-advanced"));
     assert!(!stdout.contains("tesseract"), "{stdout}");
+    // OCR and speech rows share their columns.
+    let columns: Vec<_> = stdout.lines().skip(1).map(|l| l.find(" MB  ")).collect();
+    assert_eq!(columns.len(), 4);
+    assert!(
+        columns[0].is_some() && columns.iter().all(|c| *c == columns[0]),
+        "{stdout}"
+    );
 }
 
 #[test]
@@ -230,4 +238,125 @@ beta"
         .unwrap();
     assert!(String::from_utf8_lossy(&printed.stdout)
         .starts_with("Content from the zip file `pack.zip`:"));
+}
+
+#[test]
+fn audio_without_a_model_names_the_command_and_other_files_convert() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = dir.path().join("note.txt");
+    std::fs::write(&note, "hello").unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_omnimark"))
+            .arg("convert")
+            .arg(fixture("test.mp3"))
+            .arg(&note)
+            .arg("--out")
+            .arg(dir.path().join("out"))
+            .arg("--models-dir")
+            .arg(dir.path())
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let output = run(&[]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The folder given with `--models-dir` is part of the command to run.
+    let folder = dir.path().display().to_string();
+    let command = stderr
+        .split('`')
+        .find(|part| part.starts_with("omnimark models fetch whisper-standard --models-dir "))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(command.contains(&folder), "{stderr}");
+    assert!(stderr.contains("(574 MB)") && stderr.contains("(190 MB)"));
+    assert!(dir.path().join("out/note.md").exists());
+    assert!(!dir.path().join("out/test.md").exists());
+
+    let output = run(&["--audio-model", "advanced"]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("models fetch whisper-advanced --models-dir "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn an_opus_file_is_refused_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let voice = dir.path().join("voice.ogg");
+    let opus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
+    std::fs::copy(opus, &voice).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omnimark"))
+        .args(["convert", "--stdout"])
+        .arg(&voice)
+        .arg("--models-dir")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Opus audio (WhatsApp and Telegram voice messages) is not supported"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("MP3 or M4A"), "{stderr}");
+}
+
+/// A stand-in for the speech helper: a script that waits for the request and sends `replies`.
+fn fake_helper(dir: &Path, replies: &[&str]) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let lines: String = replies.iter().map(|r| format!("echo {r}\r\n")).collect();
+        let path = dir.join("helper.cmd");
+        std::fs::write(&path, format!("@echo off\r\nset /p request=\r\n{lines}")).unwrap();
+        path
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let lines: String = replies.iter().map(|r| format!("echo '{r}'\n")).collect();
+        let path = dir.join("helper.sh");
+        std::fs::write(&path, format!("#!/bin/sh\nread -r request\n{lines}")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+#[test]
+fn audio_to_stdout_prints_only_the_markdown() {
+    use omnimark_core::audio::models::AudioModel;
+
+    let dir = tempfile::tempdir().unwrap();
+    // Only the size of the model is checked before the helper opens it.
+    let model = AudioModel::Standard.path(dir.path());
+    std::fs::create_dir_all(model.parent().unwrap()).unwrap();
+    std::fs::File::create(&model)
+        .unwrap()
+        .set_len(AudioModel::Standard.file().size)
+        .unwrap();
+    let helper = fake_helper(
+        dir.path(),
+        &[
+            r#"{"type":"info","protocol":1,"title":null,"artist":null,"album":null}"#,
+            r#"{"type":"progress","fraction":0.5}"#,
+            r#"{"type":"segment","startMs":0,"endMs":900,"text":" Hello there."}"#,
+            r#"{"type":"done","durationMs":1000,"truncated":true}"#,
+        ],
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_omnimark"))
+        .env("OMNIMARK_AUDIO_HELPER", helper)
+        .args(["convert", "--stdout"])
+        .arg(fixture("test.mp3"))
+        .arg("--models-dir")
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "# test\n\nHello there.\n"
+    );
+    assert!(stderr.contains("could not be read"), "{stderr}");
 }

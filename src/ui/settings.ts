@@ -11,8 +11,12 @@ import {
   type SettingsLanguage,
   type ZipOutput,
 } from '../api';
-import { getLang, LANGS, LANGUAGE_NAMES, type Lang, type MessageKey, t } from '../i18n';
+import type { AudioState, AudioStore } from '../audio';
+import { getLang, LANGS, LANGUAGE_NAMES, type MessageKey, t } from '../i18n';
+import { formatMegabytes } from '../platform';
+import { createAudioSection } from './audiosettings';
 import { h, icons, setText, svg } from './dom';
+import { downloadErrorText } from './errors';
 
 export interface SettingsDialogOptions {
   settings: Settings;
@@ -20,6 +24,7 @@ export interface SettingsDialogOptions {
   onSave(next: Settings): Promise<void>;
   /** User-facing text for a failed action; shown inside the dialog, not behind its backdrop. */
   describeError(error: unknown): string;
+  audio: AudioStore;
 }
 
 const AUTHOR_URL = 'https://github.com/KeremV1';
@@ -40,11 +45,6 @@ export function setDialogError(line: Pick<HTMLElement, 'textContent' | 'hidden'>
   line.hidden = text === null;
 }
 
-/** "12,2 MB" (tr) or "12.2 MB" (en): decimal megabytes with one decimal. */
-export function formatMegabytes(bytes: number, lang: Lang): string {
-  return `${new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(bytes / 1_000_000)} MB`;
-}
-
 /** Which engine will run, whether it is ready, and (for ocrs) that it reads Latin-script text. */
 export function ocrStatusLines(status: OcrStatus): string[] {
   if (status.engine === null) return [t('ocr.none')];
@@ -53,7 +53,7 @@ export function ocrStatusLines(status: OcrStatus): string[] {
 }
 
 /** Opens the modal settings dialog. The dialog removes itself when closed. */
-export function openSettingsDialog({ settings, onSave, describeError }: SettingsDialogOptions): HTMLDialogElement {
+export function openSettingsDialog({ settings, onSave, describeError, audio }: SettingsDialogOptions): HTMLDialogElement {
   const draft: Settings = { ...settings, ocr: { ...settings.ocr } };
   const errorLine = h('p', { class: 'dialog-error', role: 'alert', hidden: true });
   const onError = (error: unknown): void => {
@@ -120,12 +120,14 @@ export function openSettingsDialog({ settings, onSave, describeError }: Settings
   const stopButton = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, t('ocr.downloadCancel'));
   const progressRow = h('div', { class: 'ocr-progress', hidden: true }, progress, progressText, stopButton);
 
+  const downloadBlocked = (state: AudioState): boolean => state.download !== null || state.updating !== null;
   let status: OcrStatus | null = null;
   let downloading = false;
   const renderStatus = (): void => {
     if (!status) return;
     statusList.replaceChildren(...ocrStatusLines(status).map((line) => h('li', {}, line)));
     downloadButton.hidden = !status.needsDownload || downloading;
+    downloadButton.disabled = downloadBlocked(audio.state());
     progressRow.hidden = !downloading;
     setText(downloadButton, t('ocr.download', { size: formatMegabytes(status.ocrsDownloadBytes, getLang()) }));
   };
@@ -151,22 +153,25 @@ export function openSettingsDialog({ settings, onSave, describeError }: Settings
     progress.value = percent;
     setText(progressText, t('ocr.downloading', { percent }));
   };
+  const setDownloading = (value: boolean): void => {
+    downloading = value;
+    renderStatus();
+    audioSection.setOtherDownload(value);
+  };
   downloadButton.addEventListener('click', () => {
     setDialogError(errorLine, null);
-    downloading = true;
     setProgress(0);
-    renderStatus();
+    setDownloading(true);
     downloadOcrModels((e) => {
       if (e.event === 'progress') {
         setProgress(e.data.total > 0 ? Math.min(100, Math.floor((e.data.downloaded * 100) / e.data.total)) : 0);
       } else if (e.event === 'failed') {
-        setDialogError(errorLine, t('ocr.downloadFailed', { message: e.data.message }));
+        setDialogError(errorLine, downloadErrorText(e.data));
       }
     })
       .catch(onError)
       .finally(() => {
-        downloading = false;
-        renderStatus();
+        setDownloading(false);
         refreshStatus();
       });
   });
@@ -187,6 +192,11 @@ export function openSettingsDialog({ settings, onSave, describeError }: Settings
     ),
     h('div', { class: 'field' }, statusList, downloadButton, progressRow),
   );
+
+  const audioSection = createAudioSection(audio, (text) => setDialogError(errorLine, text));
+  const unsubscribeAudio = audio.subscribe((state) => {
+    downloadButton.disabled = downloadBlocked(state);
+  });
 
   const logs = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, svg(icons.folder), t('settings.openLogs'));
   logs.addEventListener('click', () => {
@@ -255,6 +265,7 @@ export function openSettingsDialog({ settings, onSave, describeError }: Settings
       h('label', { for: 'set-updates' }, h('span', {}, t('settings.checkUpdates')), h('small', { class: 'hint' }, t('settings.checkUpdatesHint'))),
     ),
     ocrSection,
+    audioSection.el,
     h('div', { class: 'field' }, logs),
     about,
     errorLine,
@@ -266,6 +277,9 @@ export function openSettingsDialog({ settings, onSave, describeError }: Settings
 
   cancel.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    unsubscribeAudio();
+    audioSection.destroy();
+    // Only the OCR download ends with the dialog; a speech model keeps downloading.
     if (downloading) cancelDownload().catch((err: unknown) => console.warn('cancel download failed', err));
     dialog.remove();
   });
