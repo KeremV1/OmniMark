@@ -35,6 +35,8 @@ pub struct FileError {
 pub struct InspectResult {
     pub entries: Vec<FileEntry>,
     pub truncated: bool,
+    /// Files in dropped folders that no converter takes.
+    pub skipped: usize,
 }
 
 fn read_head(path: &Path) -> Vec<u8> {
@@ -69,46 +71,52 @@ fn is_hidden(name: &std::ffi::OsStr) -> bool {
     name.to_string_lossy().starts_with('.')
 }
 
-/// Explicit files are always listed (flagged when unsupported); folders contribute only
-/// supported, non-hidden files, in name order. Stops after `limit` entries.
-pub fn inspect(registry: &Registry, paths: &[PathBuf], limit: usize) -> InspectResult {
-    let mut entries = Vec::new();
-    let mut seen = HashSet::new();
-    let mut truncated = false;
-
-    'outer: for root in paths {
-        let candidates: Vec<(PathBuf, bool)> = if root.is_dir() {
-            WalkDir::new(root)
-                .sort_by_file_name()
-                .into_iter()
-                .filter_entry(|e| e.depth() == 0 || !is_hidden(e.file_name()))
-                .filter_map(Result::ok)
-                .filter(|e| e.file_type().is_file())
-                .map(|e| (e.into_path(), true))
-                .collect()
-        } else {
-            vec![(root.clone(), false)]
-        };
-        for (path, from_folder) in candidates {
-            if seen.contains(&path) {
-                continue;
-            }
-            let Some(entry) = entry_for(registry, &path) else {
-                continue;
-            };
-            if from_folder && !entry.supported {
-                continue;
-            }
-            if entries.len() >= limit {
-                truncated = true;
-                break 'outer;
-            }
-            seen.insert(path);
-            entries.push(entry);
-        }
+/// The files behind one dropped path, and whether they come from a folder. Folders are walked while
+/// the list is read, so a huge one costs nothing past the limit.
+fn candidates(root: &Path) -> Box<dyn Iterator<Item = (PathBuf, bool)>> {
+    if !root.is_dir() {
+        return Box::new(std::iter::once((root.to_path_buf(), false)));
     }
-    InspectResult { entries, truncated }
+    Box::new(
+        WalkDir::new(root)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !is_hidden(e.file_name()))
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| (e.into_path(), true)),
+    )
 }
+
+/// Explicit files are always listed (flagged when unsupported); folders contribute only
+/// supported, non-hidden files, in name order, and count the others. Stops after `limit` entries.
+pub fn inspect(registry: &Registry, paths: &[PathBuf], limit: usize) -> InspectResult {
+    let mut result = InspectResult {
+        entries: Vec::new(),
+        truncated: false,
+        skipped: 0,
+    };
+    let mut seen = HashSet::new();
+    for (path, from_folder) in paths.iter().flat_map(|root| candidates(root)) {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(entry) = entry_for(registry, &path) else {
+            continue;
+        };
+        if from_folder && !entry.supported {
+            result.skipped += 1;
+            continue;
+        }
+        if result.entries.len() >= limit {
+            result.truncated = true;
+            break;
+        }
+        result.entries.push(entry);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,7 +155,6 @@ mod tests {
             omnimark_core::detect::FileKind::Audio
         );
         assert!(!single.entries[0].supported);
-        assert_eq!(single.entries[0].error, None);
     }
 
     #[test]
@@ -164,6 +171,29 @@ mod tests {
         assert!(error["message"].as_str().unwrap().contains("MP3 or M4A"));
         assert!(entries[1].supported);
         assert_eq!(entries[1].error, None);
+    }
+
+    #[test]
+    fn unsupported_files_in_a_folder_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("a.txt", b"text".as_slice()),
+            ("b.exe", b"MZ\0\0"),
+            ("c.mp4", b"\0\0\0\x18ftypmp42\0\0\0\0"),
+            (".hidden.exe", b"MZ\0\0"),
+        ] {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        let registry = default_registry(&RegistryConfig::default());
+        let folder = dir.path().to_path_buf();
+        // Dropping the same folder twice does not count anything twice.
+        let result = inspect(&registry, &[folder.clone(), folder], 1000);
+        assert_eq!((result.entries.len(), result.skipped), (1, 2));
+        // A file that was dropped itself is listed with its reason.
+        let single = inspect(&registry, &[dir.path().join("c.mp4")], 1000);
+        assert_eq!((single.entries.len(), single.skipped), (1, 0));
+        let error = single.entries[0].error.as_ref().unwrap();
+        assert_eq!(error.kind, ErrorKind::UnsupportedVideo);
     }
 
     #[test]

@@ -196,7 +196,7 @@ export function installDevMock(): void {
           return settings;
         case 'inspect_files': {
           const paths = args.paths as string[];
-          return { entries: SAMPLES.filter((s) => paths.includes(s.path)), truncated: false };
+          return { entries: SAMPLES.filter((s) => paths.includes(s.path)), truncated: false, skipped: 0 };
         }
         case 'convert':
           return fakeConvert(args.files as string[], args.onEvent as Channel<ConvertEvent>);

@@ -10,6 +10,8 @@ All notable changes to OmniMark are listed here. The format follows
 
 - Opus audio: voice messages from WhatsApp and Telegram (`.opus`, `.ogg`, `.oga`) are transcribed. Audio
   books and podcasts in `.m4b` files are accepted too.
+- Video files and unsupported audio say why they cannot be converted and what to do. After you drop a
+  folder, OmniMark says how many of its files were not added.
 
 ## [0.3.0] - 2026-12-23
 

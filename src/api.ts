@@ -20,6 +20,7 @@ export type FileKind =
 export type ErrorKind =
   | 'unsupported'
   | 'unsupportedAudio'
+  | 'unsupportedVideo'
   | 'corrupt'
   | 'encrypted'
   | 'tooLarge'
@@ -158,7 +159,8 @@ export const SUPPORTED_EXTENSIONS = [
   'mp3', 'm4a', 'm4b', 'wav', 'flac', 'ogg', 'oga', 'opus',
 ];
 
-export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean }> {
+/** `skipped`: files in dropped folders that no converter takes. */
+export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean; skipped: number }> {
   return invoke('inspect_files', { paths });
 }
 
