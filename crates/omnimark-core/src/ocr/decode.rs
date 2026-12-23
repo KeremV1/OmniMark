@@ -95,7 +95,9 @@ mod tests {
 
     #[test]
     fn tiny_images_are_skipped() {
-        assert_eq!(decode(&png_bytes(15, 100, [0, 0, 0, 255])).unwrap(), None);
+        assert!(decode(&png_bytes(15, 100, [0, 0, 0, 255]))
+            .unwrap()
+            .is_none());
     }
 
     #[test]

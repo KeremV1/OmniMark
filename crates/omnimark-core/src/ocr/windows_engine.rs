@@ -1,5 +1,7 @@
 //! Windows.Media.Ocr engine: no download; uses the OCR languages installed in Windows.
 
+use std::sync::{Condvar, Mutex};
+
 use windows::core::HSTRING;
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
@@ -7,6 +9,41 @@ use windows::Media::Ocr::OcrEngine as WinOcr;
 use windows::Storage::Streams::DataWriter;
 
 use super::{OcrEngine, OcrError, OcrImage, OcrLanguage};
+
+/// Windows reads one image on one core. More than this at once gains little and costs memory.
+const MOST_AT_ONCE: usize = 4;
+
+/// Half of the logical processors, at most [`MOST_AT_ONCE`].
+fn places_for(processors: usize) -> usize {
+    (processors / 2).clamp(1, MOST_AT_ONCE)
+}
+
+/// A limit for all documents of a batch together.
+struct Places {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// Gives its place back on every way out.
+struct Place<'a>(&'a Places);
+
+impl Places {
+    fn take(&self) -> Place<'_> {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            free = self.freed.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        Place(self)
+    }
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.freed.notify_one();
+    }
+}
 
 /// Installed recognizer languages as BCP-47 tags; empty when Windows OCR is unusable.
 pub fn available_languages() -> Vec<String> {
@@ -39,6 +76,8 @@ pub fn pick_language(available: &[String], wanted: OcrLanguage) -> Option<String
 /// without relying on the thread affinity of WinRT objects.
 pub struct WindowsEngine {
     languages: Vec<String>,
+    at_once: usize,
+    places: Places,
 }
 
 impl WindowsEngine {
@@ -49,7 +88,15 @@ impl WindowsEngine {
                 "no Windows OCR language is installed".into(),
             ));
         }
-        Ok(Self { languages })
+        let at_once = places_for(std::thread::available_parallelism().map_or(1, |n| n.get()));
+        Ok(Self {
+            languages,
+            at_once,
+            places: Places {
+                free: Mutex::new(at_once),
+                freed: Condvar::new(),
+            },
+        })
     }
 
     pub fn languages(&self) -> &[String] {
@@ -102,38 +149,42 @@ impl OcrEngine for WindowsEngine {
         "windows"
     }
 
+    fn parallel(&self) -> usize {
+        self.at_once
+    }
+
     fn recognize(&self, image: &OcrImage, language: &OcrLanguage) -> Result<String, OcrError> {
         let failed = |e: windows::core::Error| OcrError::Engine(e.to_string());
+        let _place = self.places.take();
         let max = WinOcr::MaxImageDimension().map_err(failed)?;
         let engine = self.engine_for(*language)?;
         let (width, height) = fit_within(image.width(), image.height(), max);
-        let resized;
-        let rgba: &[u8] = if (width, height) == (image.width(), image.height()) {
-            image.rgba()
-        } else {
-            let source =
-                image::RgbaImage::from_raw(image.width(), image.height(), image.rgba().to_vec())
-                    .ok_or_else(|| OcrError::Image("inconsistent RGBA buffer".into()))?;
-            resized = image::imageops::resize(
-                &source,
-                width,
-                height,
-                image::imageops::FilterType::Lanczos3,
-            );
-            resized.as_raw()
+        // Windows wants BGRA. Swapping here and dropping each copy at once keeps several pages at
+        // the same time affordable.
+        let mut bgra = image.rgba().to_vec();
+        if (width, height) != (image.width(), image.height()) {
+            let source = image::RgbaImage::from_raw(image.width(), image.height(), bgra)
+                .ok_or_else(|| OcrError::Image("inconsistent RGBA buffer".into()))?;
+            let filter = image::imageops::FilterType::Lanczos3;
+            bgra = image::imageops::resize(&source, width, height, filter).into_raw();
+        }
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let bitmap = {
+            let writer = DataWriter::new().map_err(failed)?;
+            writer.WriteBytes(&bgra).map_err(failed)?;
+            drop(bgra);
+            let buffer = writer.DetachBuffer().map_err(failed)?;
+            SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
+                &buffer,
+                BitmapPixelFormat::Bgra8,
+                width as i32,
+                height as i32,
+                BitmapAlphaMode::Ignore,
+            )
+            .map_err(failed)?
         };
-        let writer = DataWriter::new().map_err(failed)?;
-        writer.WriteBytes(rgba).map_err(failed)?;
-        let buffer = writer.DetachBuffer().map_err(failed)?;
-        let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
-            &buffer,
-            BitmapPixelFormat::Rgba8,
-            width as i32,
-            height as i32,
-            BitmapAlphaMode::Ignore,
-        )
-        .map_err(failed)?;
-        let bitmap = SoftwareBitmap::Convert(&bitmap, BitmapPixelFormat::Bgra8).map_err(failed)?;
         let result = engine
             .RecognizeAsync(&bitmap)
             .map_err(failed)?
@@ -155,6 +206,28 @@ mod tests {
 
     fn tags(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn half_the_processors_read_up_to_four_images() {
+        assert_eq!([1, 2, 4, 6, 16].map(places_for), [1, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_place_is_given_back_even_after_a_panic() {
+        let places = Places {
+            free: Mutex::new(1),
+            freed: Condvar::new(),
+        };
+        std::thread::scope(|scope| {
+            let failed = scope.spawn(|| {
+                let _place = places.take();
+                panic!("expected in this test");
+            });
+            assert!(failed.join().is_err());
+        });
+        drop(places.take());
+        assert_eq!(*places.free.lock().unwrap(), 1);
     }
 
     #[test]

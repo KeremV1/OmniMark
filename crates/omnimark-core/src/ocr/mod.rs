@@ -33,6 +33,8 @@ pub use decode::{
 pub use doc::{clean_text, DocumentOcr, MAX_OCR_IMAGES};
 pub use mock::{MockEngine, MOCK_TEXT};
 
+use std::sync::OnceLock;
+
 use serde::{Deserialize, Serialize};
 
 /// A text recognizer. Created once per batch and shared by the worker threads.
@@ -42,6 +44,12 @@ pub trait OcrEngine: Send + Sync {
 
     /// Text of one prepared image, lines separated by `\n`.
     fn recognize(&self, image: &OcrImage, language: &OcrLanguage) -> Result<String, OcrError>;
+
+    /// How many images are worth reading at the same time. An engine that keeps all cores busy
+    /// with a single one gains nothing from more, and needs their memory.
+    fn parallel(&self) -> usize {
+        1
+    }
 }
 
 /// Recognition language.
@@ -79,11 +87,13 @@ pub enum OcrError {
 }
 
 /// An RGBA image prepared for OCR: decoded within the limits and scaled (see [`decode`]).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct OcrImage {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    /// Cache key of the pixels, once asked for (a page has some 35 MB of them).
+    key: OnceLock<[u8; 32]>,
 }
 
 impl OcrImage {
@@ -101,6 +111,7 @@ impl OcrImage {
             width,
             height,
             rgba,
+            key: OnceLock::new(),
         })
     }
 
