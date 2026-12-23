@@ -1,7 +1,8 @@
 use crate::detect::decode_text;
 use crate::error::Result;
-use crate::markdown::{table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TABLE_WARNING};
+use crate::markdown::{table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 pub struct CsvConverter;
@@ -23,7 +24,7 @@ impl Converter for CsvConverter {
         let (markdown, table_truncated) = table(&rows);
         let mut doc = Document::new(markdown);
         if parse_truncated || table_truncated {
-            doc.warn_once(TABLE_WARNING);
+            doc.warn_once(Warning::TableTruncated);
         }
         Ok(doc)
     }
@@ -238,7 +239,7 @@ mod tests {
         let header = doc.markdown.lines().next().unwrap();
         assert_eq!(header.matches('|').count(), MAX_TABLE_COLUMNS + 1);
         assert!(doc.markdown.len() < 5_000_000, "{}", doc.markdown.len());
-        assert_eq!(doc.warnings, vec![TABLE_WARNING.to_string()]);
+        assert_eq!(doc.warnings, [Warning::TableTruncated]);
     }
 
     #[test]

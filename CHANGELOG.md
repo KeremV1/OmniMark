@@ -12,6 +12,8 @@ All notable changes to OmniMark are listed here. The format follows
   books and podcasts in `.m4b` files are accepted too.
 - Video files and unsupported audio say why they cannot be converted and what to do. After you drop a
   folder, OmniMark says how many of its files were not added.
+- Warnings about a converted file (a truncated table, a page without text, skipped archive files) are
+  shown in the language of the interface.
 
 ## [0.3.0] - 2026-12-23
 

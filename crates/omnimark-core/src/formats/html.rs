@@ -5,6 +5,7 @@ use htmd::{Element, HtmlToMarkdown};
 use crate::detect::decode_text;
 use crate::error::{ConvertError, Result};
 use crate::registry::{ConvertContext, Converter, Priority};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 const MAX_DEPTH: usize = 1500;
@@ -42,7 +43,7 @@ impl Converter for HtmlConverter {
         let (depth, elements) = html_stats(&html);
         let mut document = if depth > MAX_DEPTH || elements > MAX_ELEMENTS {
             let mut d = Document::new(strip_tags(&html));
-            d.warn("HTML is too deeply nested; converted as plain text.");
+            d.warn(Warning::HtmlTooDeep);
             d
         } else {
             let owned = html.clone();
@@ -55,7 +56,7 @@ impl Converter for HtmlConverter {
             let (markdown, converted) = markdown;
             let mut d = Document::new(markdown);
             if !converted {
-                d.warn("HTML could not be fully converted; plain text was used.");
+                d.warn(Warning::HtmlAsText);
             }
             d
         };
@@ -506,15 +507,13 @@ mod tests {
         HtmlConverter.convert(&input, &mut ctx).unwrap()
     }
 
-    const NESTED_WARNING: &str = "HTML is too deeply nested; converted as plain text.";
-
     #[test]
     fn self_closing_non_void_tags_count_as_open() {
         let html = "<div/>".repeat(5000);
         assert_eq!(max_tag_depth(&html), 5000);
         let doc = run_convert(&format!("<title>T</title>{html}deep"));
         assert!(
-            doc.warnings.iter().any(|w| w == NESTED_WARNING),
+            doc.warnings.contains(&Warning::HtmlTooDeep),
             "{:?}",
             doc.warnings
         );
@@ -534,7 +533,7 @@ mod tests {
         let html = format!("<p>{}</p>", "<i></i>".repeat(MAX_ELEMENTS));
         let doc = run_convert(&html);
         assert!(
-            doc.warnings.iter().any(|w| w == NESTED_WARNING),
+            doc.warnings.contains(&Warning::HtmlTooDeep),
             "{:?}",
             doc.warnings
         );

@@ -59,12 +59,10 @@ pub fn escape_table_cell(cell: &str) -> String {
 pub const MAX_TABLE_COLUMNS: usize = 1_000;
 /// Upper bound on `rows * columns` of one emitted table; extra rows are dropped.
 pub const MAX_TABLE_CELLS: usize = 1_000_000;
-/// Warning added (once per document) when a table hits one of the caps above.
-pub const TABLE_WARNING: &str = "Large table truncated.";
 
 /// Renders rows as a GFM table. The first row is the header; rows are padded to the widest row.
 /// Tables wider than [`MAX_TABLE_COLUMNS`] or larger than [`MAX_TABLE_CELLS`] are cut before
-/// padding; the returned flag is `true` when anything was dropped (callers add [`TABLE_WARNING`]).
+/// padding; the returned flag is `true` when anything was dropped (callers add `Warning::TableTruncated`).
 pub fn table(rows: &[Vec<String>]) -> (String, bool) {
     let widest = rows.iter().map(Vec::len).max().unwrap_or(0);
     let columns = widest.min(MAX_TABLE_COLUMNS);

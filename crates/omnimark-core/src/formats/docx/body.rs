@@ -10,10 +10,11 @@ use crate::error::{ConvertError, Result};
 use crate::formats::omml::omml_to_latex;
 // The shared table caps also guard against tiny XML that expands into huge tables
 // (`w:gridSpan` in the thousands): cells are dropped while the table is being built.
-use crate::markdown::{image, table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TABLE_WARNING};
+use crate::markdown::{image, table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS};
 use crate::ocr::{block_inline, block_markdown};
 use crate::ooxml::resolve_part;
 use crate::registry::ConvertContext;
+use crate::warning::Warning;
 use crate::xml::{append_text, attr, local_name, reader};
 use crate::Document;
 
@@ -51,9 +52,9 @@ pub(crate) fn render_body(
         match engine.run() {
             Ok(()) => definitions.append(&mut engine.notes),
             Err(ConvertError::Cancelled) => return Err(ConvertError::Cancelled),
-            Err(error) => doc.warn(format!(
-                "Notes could not be read and were skipped ({error})."
-            )),
+            Err(error) => doc.warn(Warning::NotesUnreadable {
+                reason: error.to_string(),
+            }),
         }
     }
     for definition in definitions {
@@ -400,8 +401,7 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
         let (latex, plain) = match omml_to_latex(&omml) {
             Ok(latex) => (latex.trim().to_string(), None),
             Err(_) => {
-                self.doc
-                    .warn("Equation could not be converted; kept as plain text.");
+                self.doc.warn(Warning::EquationAsText);
                 (String::new(), Some(math.plain))
             }
         };
@@ -519,7 +519,7 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
             });
         }
         if truncated {
-            self.doc.warn_once(TABLE_WARNING);
+            self.doc.warn_once(Warning::TableTruncated);
         }
     }
 
@@ -554,7 +554,7 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
         } else {
             let (md, truncated) = table(&rows);
             if truncated {
-                self.doc.warn_once(TABLE_WARNING);
+                self.doc.warn_once(Warning::TableTruncated);
             }
             self.emit(Block {
                 md,
@@ -572,8 +572,9 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
         let Some(embedded) = embedded else {
             let linked = rel(&drawing.link).or_else(|| rel(&drawing.embed));
             if let Some(linked) = linked {
-                self.doc
-                    .warn(format!("Linked image not embedded: {}", linked.target));
+                self.doc.warn(Warning::LinkedImage {
+                    target: linked.target,
+                });
             }
             return Ok(image(alt, None));
         };
@@ -591,13 +592,14 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
             Some(Ok(Some(bytes))) => bytes,
             Some(Err(ConvertError::Cancelled)) => return Err(ConvertError::Cancelled),
             Some(Err(error)) => {
-                self.doc
-                    .warn(format!("Image could not be read: {part} ({error})"));
+                self.doc.warn(Warning::ImageUnreadable {
+                    part,
+                    reason: error.to_string(),
+                });
                 return Ok(image(alt, None));
             }
             Some(Ok(None)) => {
-                self.doc
-                    .warn(format!("Image not found in document: {part}"));
+                self.doc.warn(Warning::ImageNotFound { part });
                 return Ok(image(alt, None));
             }
             None => return Ok(image(alt, None)),
@@ -608,8 +610,10 @@ impl<'a, 'b, 'c> Engine<'a, 'b, 'c> {
                 Ok(link) => link,
                 Err(ConvertError::Cancelled) => return Err(ConvertError::Cancelled),
                 Err(error) => {
-                    self.doc
-                        .warn(format!("Image could not be saved: {part} ({error})"));
+                    self.doc.warn(Warning::ImageNotSaved {
+                        part: part.clone(),
+                        reason: error.to_string(),
+                    });
                     None
                 }
             }

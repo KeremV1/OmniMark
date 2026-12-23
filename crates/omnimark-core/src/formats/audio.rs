@@ -3,6 +3,7 @@
 use crate::audio::{AudioError, AudioErrorKind, Segment, Transcript};
 use crate::error::{ConvertError, Result};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 pub struct AudioConverter;
@@ -23,10 +24,6 @@ const LONG_PARAGRAPH_MS: u64 = 60_000;
 /// Recordings from this length on get a time in front of every paragraph.
 const TIMES_FROM_MS: u64 = 5 * 60_000;
 const HOUR_MS: u64 = 3_600_000;
-
-pub const TRUNCATED_WARNING: &str =
-    "Some of the audio could not be read; the transcript may be incomplete.";
-pub const NO_SPEECH_WARNING: &str = "No speech was detected.";
 
 impl Converter for AudioConverter {
     fn name(&self) -> &'static str {
@@ -103,10 +100,10 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
     let mut document = Document::new(blocks.join("\n\n"));
     document.title = Some(title);
     if silent {
-        document.warn(NO_SPEECH_WARNING);
+        document.warn(Warning::NoSpeech);
     }
     if transcript.truncated {
-        document.warn(TRUNCATED_WARNING);
+        document.warn(Warning::AudioIncomplete);
     }
     document
 }
@@ -318,10 +315,10 @@ mod tests {
             doc.markdown,
             "# Song \\*1\\*\n\nArtist: A\n\nAlbum: B\n\nKonuşma algılanmadı."
         );
-        assert_eq!(doc.warnings, [NO_SPEECH_WARNING, TRUNCATED_WARNING]);
+        assert_eq!(doc.warnings, [Warning::NoSpeech, Warning::AudioIncomplete]);
         // The gap can be anywhere, so the warning must not promise the text before it is complete.
         assert_eq!(
-            TRUNCATED_WARNING,
+            Warning::AudioIncomplete.to_string(),
             "Some of the audio could not be read; the transcript may be incomplete."
         );
     }

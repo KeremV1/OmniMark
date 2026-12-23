@@ -21,6 +21,7 @@ use crate::info::Input;
 use crate::markdown::normalize;
 use crate::output::{sanitize_stem, write_atomic, OutputAllocator};
 use crate::registry::{ConvertContext, Registry};
+use crate::warning::Warning;
 
 /// What a converted `.zip` becomes. Unknown values read as `Folder`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +43,7 @@ pub struct ZipWritten {
     pub output: PathBuf,
     pub converted: usize,
     pub skipped: usize,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 /// Reads `path` and writes its result, or `Ok(None)` when it is not a plain archive (an Office
@@ -226,7 +227,7 @@ struct Tree {
     used: HashSet<String>,
     /// Folder and name chosen by `assets` for the entry being converted.
     pending: Option<(String, String)>,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 impl Tree {
@@ -295,12 +296,8 @@ impl EntryHandler for Tree {
             self.destination
                 .write(&join(format!("{name}_assets/{image}")), &bytes)?;
         }
-        self.warnings.extend(
-            document
-                .warnings
-                .into_iter()
-                .map(|w| format!("{inner_path}: {w}")),
-        );
+        self.warnings
+            .extend(document.warnings.into_iter().map(|w| w.in_file(inner_path)));
         Ok(())
     }
 }
@@ -638,7 +635,10 @@ mod tests {
                 assert_eq!((written.converted, written.skipped), (1, 2), "{mode:?}");
                 assert_eq!(
                     written.warnings,
-                    ["2 files in the archive are of an unsupported format and were skipped: talk.mp3, talk."]
+                    [Warning::ZipUnsupported {
+                        count: 2,
+                        names: vec!["talk.mp3".into(), "talk".into()]
+                    }]
                 );
             }
         }

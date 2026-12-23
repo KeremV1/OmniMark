@@ -26,6 +26,7 @@ use crate::document::Document;
 use crate::error::{ConvertError, Result};
 use crate::info::{FileInfo, Input};
 use crate::registry::{ConvertContext, Converter, Priority, Registry};
+use crate::warning::Warning;
 
 /// Largest single entry that is decompressed and converted (64 MiB). Smaller than the generic
 /// archive limit because a whole entry is held in memory and then parsed again by its converter;
@@ -67,7 +68,7 @@ pub struct ZipSummary {
     /// Entries that were not: unsupported, unsafe, nested, encrypted, too big or failed.
     pub skipped: usize,
     /// One message per kind of problem.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 #[derive(Default)]
@@ -80,19 +81,6 @@ struct Skips {
     failed: Vec<String>,
 }
 
-fn list(names: &[String]) -> String {
-    let shown = names
-        .iter()
-        .take(WARNING_NAMES)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    match names.len().saturating_sub(WARNING_NAMES) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
-}
-
 impl Skips {
     fn count(&self) -> usize {
         self.unsupported.len()
@@ -103,36 +91,40 @@ impl Skips {
             + self.failed.len()
     }
 
-    fn warnings(&self) -> Vec<String> {
-        let kinds: [(&Vec<String>, &str); 6] = [
-            (
-                &self.unsupported,
-                "{n} files in the archive are of an unsupported format and were skipped",
-            ),
-            (
-                &self.nested,
-                "{n} nested archives were not opened and were skipped",
-            ),
-            (
-                &self.unsafe_names,
-                "{n} files with an unsafe path were skipped",
-            ),
-            (&self.encrypted, "{n} password-protected files were skipped"),
-            (
-                &self.too_big,
-                "{n} files are too large to convert and were skipped",
-            ),
-            (
-                &self.failed,
-                "{n} files could not be converted and were skipped",
-            ),
+    fn warnings(&self) -> Vec<Warning> {
+        type Make = fn(usize, Vec<String>) -> Warning;
+        let kinds: [(&Vec<String>, Make); 6] = [
+            (&self.unsupported, |count, names| Warning::ZipUnsupported {
+                count,
+                names,
+            }),
+            (&self.nested, |count, names| Warning::ZipNested {
+                count,
+                names,
+            }),
+            (&self.unsafe_names, |count, names| Warning::ZipUnsafe {
+                count,
+                names,
+            }),
+            (&self.encrypted, |count, names| Warning::ZipEncrypted {
+                count,
+                names,
+            }),
+            (&self.too_big, |count, names| Warning::ZipTooLarge {
+                count,
+                names,
+            }),
+            (&self.failed, |count, names| Warning::ZipFailed {
+                count,
+                names,
+            }),
         ];
         kinds
-            .iter()
+            .into_iter()
             .filter(|(names, _)| !names.is_empty())
-            .map(|(names, template)| {
-                let message = template.replace("{n}", &names.len().to_string());
-                format!("{message}: {}.", list(names))
+            .map(|(names, make)| {
+                let first = names.iter().take(WARNING_NAMES).cloned().collect();
+                make(names.len(), first)
             })
             .collect()
     }
@@ -280,9 +272,7 @@ fn walk(
     ctx.report(1.0);
     let mut warnings = skips.warnings();
     if stopped {
-        warnings.push(
-            "The archive is larger than the 1 GB limit; the remaining files were skipped.".into(),
-        );
+        warnings.push(Warning::ZipLimit);
     }
     Ok(ZipSummary {
         converted,
@@ -294,7 +284,7 @@ fn walk(
 /// Collects the single combined Markdown.
 struct Combined {
     markdown: String,
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 impl EntryHandler for Combined {
@@ -314,12 +304,8 @@ impl EntryHandler for Combined {
                 .push_str(&format!("\n## File: {inner_path}\n\n"));
             self.markdown.push_str(&document.markdown);
             self.markdown.push_str("\n\n");
-            self.warnings.extend(
-                document
-                    .warnings
-                    .into_iter()
-                    .map(|w| format!("{inner_path}: {w}")),
-            );
+            self.warnings
+                .extend(document.warnings.into_iter().map(|w| w.in_file(inner_path)));
         }
         Ok(())
     }
@@ -586,7 +572,7 @@ ImageSize: 1615x1967"
         assert!(!doc.markdown.contains("a.bin"));
         assert_eq!(doc.warnings.len(), 1);
         assert_eq!(
-            doc.warnings[0],
+            doc.warnings[0].to_string(),
             "5 files in the archive are of an unsupported format and were skipped: \
              a.bin, b.bin, c.bin and 2 more."
         );
@@ -604,8 +590,10 @@ ImageSize: 1615x1967"
         assert!(!doc.markdown.contains("deep"));
         assert!(!doc.markdown.contains("## File: inner.zip"));
         assert_eq!(doc.warnings.len(), 1);
-        assert!(doc.warnings[0].starts_with("2 nested archives were not opened"));
-        assert!(doc.warnings[0].contains("inner.zip"));
+        assert!(doc.warnings[0]
+            .to_string()
+            .starts_with("2 nested archives were not opened"));
+        assert!(doc.warnings[0].to_string().contains("inner.zip"));
     }
 
     #[test]
@@ -624,7 +612,9 @@ ImageSize: 1615x1967"
             assert!(doc.markdown.contains("good"));
             assert_eq!(doc.warnings.len(), 1, "{bad}");
             assert!(
-                doc.warnings[0].starts_with("1 files with an unsafe path were skipped"),
+                doc.warnings[0]
+                    .to_string()
+                    .starts_with("1 files with an unsafe path were skipped"),
                 "{bad}"
             );
         }
@@ -671,7 +661,9 @@ ImageSize: 1615x1967"
         assert!(doc.markdown.contains("public"));
         assert!(!doc.markdown.contains("classified"));
         assert_eq!(doc.warnings.len(), 1);
-        assert!(doc.warnings[0].starts_with("1 password-protected files were skipped"));
+        assert!(doc.warnings[0]
+            .to_string()
+            .starts_with("1 password-protected files were skipped"));
     }
 
     #[test]
@@ -693,7 +685,9 @@ ImageSize: 1615x1967"
         };
         let summary = walk(archive, &registry(), &mut ctx, &mut handler).unwrap();
         assert_eq!((summary.converted, summary.skipped), (1, 1));
-        assert!(summary.warnings[0].starts_with("1 files are too large to convert"));
+        assert!(summary.warnings[0]
+            .to_string()
+            .starts_with("1 files are too large to convert"));
         assert!(handler.markdown.contains("tiny"));
     }
 
@@ -720,10 +714,7 @@ ImageSize: 1615x1967"
         };
         let summary = walk(archive, &registry(), &mut ctx, &mut handler).unwrap();
         assert_eq!(summary.converted, 1);
-        assert!(summary
-            .warnings
-            .iter()
-            .any(|w| w.contains("larger than the 1 GB limit")));
+        assert!(summary.warnings.iter().any(|w| *w == Warning::ZipLimit));
     }
 
     #[test]

@@ -22,7 +22,7 @@ import {
   visibleItems,
   type QueueState,
 } from './queue';
-import type { FileEntry } from './api';
+import type { FileEntry, Warning } from './api';
 
 const entry = (path: string, supported = true): FileEntry => ({ path, name: path.split('/').pop()!, kind: supported ? 'pdf' : 'image', size: 10, supported });
 
@@ -44,11 +44,11 @@ describe('queue', () => {
     s = applyEvent(s, { event: 'fileStarted', data: { path: '/a.pdf' } });
     s = applyEvent(s, { event: 'progress', data: { path: '/a.pdf', fraction: 0.5 } });
     expect(s.items[0]).toMatchObject({ status: 'converting', progress: 0.5 });
-    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/out/a.md', warnings: ['w'] } });
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/out/a.md', warnings: [{ kind: 'noSpeech' }] } });
     s = applyEvent(s, { event: 'fileFailed', data: { path: '/c.pdf', kind: 'corrupt', message: 'bad' } });
     s = applyEvent(s, { event: 'finished', data: { ok: 1, failed: 1, cancelled: 0 } });
     expect(s.running).toBe(false);
-    expect(s.items[0]).toMatchObject({ status: 'done', output: '/out/a.md', warnings: ['w'], progress: 1 });
+    expect(s.items[0]).toMatchObject({ status: 'done', output: '/out/a.md', warnings: [{ kind: 'noSpeech' }], progress: 1 });
     expect(s.items[1]).toMatchObject({ status: 'failed', error: { kind: 'corrupt', message: 'bad' } });
     expect(counts(s)).toEqual({ all: 2, done: 1, failed: 1, pending: 0 });
     expect(visibleItems(setFilter(s, 'failed')).map((i) => i.path)).toEqual(['/c.pdf']);
@@ -203,11 +203,11 @@ describe('audio rows', () => {
 
   it('has details for every finished item with warnings', () => {
     const run = beginBatch(addEntries(emptyQueue(), [audio, { ...audio, path: '/a.pdf', kind: 'pdf' }]), ['/talk.mp3', '/a.pdf']);
-    const finish = (path: string, warnings: string[]) => (s: QueueState) =>
+    const finish = (path: string, warnings: Warning[]) => (s: QueueState) =>
       applyEvent(s, { event: 'fileFinished', data: { path, output: '/o.md', warnings, zip: null } });
     const clean = finish('/a.pdf', [])(finish('/talk.mp3', [])(run));
     expect(clean.items.map(hasDetails)).toEqual([false, false]);
-    const warned = finish('/a.pdf', ['Page 4: x'])(finish('/talk.mp3', ['y'])(run));
+    const warned = finish('/a.pdf', [{ kind: 'pageWithoutText', page: 4 }])(finish('/talk.mp3', [{ kind: 'noSpeech' }])(run));
     expect(warned.items.map(hasDetails)).toEqual([true, true]);
   });
 

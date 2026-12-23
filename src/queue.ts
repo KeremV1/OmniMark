@@ -1,4 +1,4 @@
-import type { AppError, ConvertEvent, FileEntry, FileKind, ZipInfo } from './api';
+import type { AppError, ConvertEvent, FileEntry, FileKind, Warning, ZipInfo } from './api';
 
 export type Status = 'pending' | 'converting' | 'done' | 'failed' | 'cancelled' | 'unsupported';
 export type Filter = 'all' | 'done' | 'failed' | 'pending';
@@ -14,7 +14,7 @@ export interface QueueItem {
   output?: string;
   /** A finished `.zip`: `output` is then the combined file, a folder or a zip (see `zip.mode`). */
   zip?: ZipInfo;
-  warnings: string[];
+  warnings: Warning[];
   error?: AppError;
 }
 

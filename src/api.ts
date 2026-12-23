@@ -143,11 +143,24 @@ export interface ZipInfo {
   skipped: number;
 }
 
+/** What a conversion skipped or changed. The other fields are the values of its text (`warning.rs`). */
+export interface Warning {
+  kind: string;
+  /** English text, for a kind without a translation. */
+  message?: string;
+  count?: number;
+  /** The first files of an archive that `count` is about. */
+  names?: string[];
+  /** For `inFile`: what happened to that file of the archive. */
+  warning?: Warning;
+  [value: string]: unknown;
+}
+
 export type ConvertEvent =
   | { event: 'started'; data: { total: number } }
   | { event: 'fileStarted'; data: { path: string } }
   | { event: 'progress'; data: { path: string; fraction: number } }
-  | { event: 'fileFinished'; data: { path: string; output: string; warnings: string[]; zip?: ZipInfo | null } }
+  | { event: 'fileFinished'; data: { path: string; output: string; warnings: Warning[]; zip?: ZipInfo | null } }
   | { event: 'fileFailed'; data: { path: string; kind: ErrorKind; message: string } }
   | { event: 'fileCancelled'; data: { path: string } }
   | { event: 'finished'; data: { ok: number; failed: number; cancelled: number } };

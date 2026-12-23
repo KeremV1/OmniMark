@@ -132,7 +132,7 @@ function convertPaths(requested: string[]): void {
   if (paths.length === 0 || view.queue.running || view.audio.updating !== null) return;
   setView({ queue: beginBatch(view.queue, paths), notice: null });
   audio.setConverting(true);
-  convert(paths, t('audio.noSpeech'), onConvertEvent)
+  convert(paths, t('warning.noSpeech'), onConvertEvent)
     .then(() => setView({ queue: endBatch(view.queue) }))
     .catch((err: unknown) => {
       const error: AppError = isAppError(err) ? err : { kind: 'io', message: String(err) };

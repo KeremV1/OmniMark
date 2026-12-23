@@ -8,7 +8,7 @@ use omnimark_core::audio::models::{choose_model, AudioModel};
 use omnimark_core::download::{DownloadError, DownloadProgress};
 use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size};
 use omnimark_core::ocr::{availability, build_engine, select, Availability, EngineKind, OcrChoice};
-use omnimark_core::{CancelToken, ConvertError, ConvertOptions};
+use omnimark_core::{CancelToken, ConvertError, ConvertOptions, Warning};
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -90,7 +90,11 @@ pub async fn convert(
             let config = settings.engine_config(&models_root);
             match build_engine(OcrChoice::Auto, &config) {
                 Ok(engine) => options.ocr = Some(engine),
-                Err(e) => ocr_warning = Some(format!("OCR was skipped: {e}.")),
+                Err(e) => {
+                    ocr_warning = Some(Warning::OcrSkipped {
+                        reason: e.to_string(),
+                    })
+                }
             }
         }
         let request = BatchRequest {

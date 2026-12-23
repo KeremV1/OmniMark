@@ -123,7 +123,7 @@ async function fakeConvert(files: string[], channel: Channel<ConvertEvent>): Pro
         send({ event: 'fileFinished', data: { path, output, warnings: [], zip: { mode, converted: 12, skipped: 2 } } });
         return;
       }
-      send({ event: 'fileFinished', data: { path, output: outputOf(path), warnings: path.endsWith('.pdf') ? ['Page 4: an image could not be extracted.'] : [] } });
+      send({ event: 'fileFinished', data: { path, output: outputOf(path), warnings: path.endsWith('.pdf') ? [{ kind: 'pageWithoutText', page: 4 }] : [] } });
     }),
   );
   cancelRun = null;

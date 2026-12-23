@@ -8,6 +8,7 @@ use crate::markdown;
 use crate::ocr::{block_markdown, DocumentOcr};
 use crate::ooxml::{self, Relationship};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::xml;
 use crate::{Document, FileInfo, Input};
 
@@ -57,10 +58,7 @@ impl Converter for PptxConverter {
                 Some(bytes) => {
                     convert_slide(&mut archive, part, &bytes, ctx, &mut doc, &mut md, &mut ocr)?
                 }
-                None => doc.warn(format!(
-                    "Slide {} could not be found and was skipped.",
-                    index + 1
-                )),
+                None => doc.warn(Warning::SlideMissing { number: index + 1 }),
             }
             ctx.report((index + 1) as f32 / total);
         }
@@ -557,7 +555,7 @@ impl Slide<'_, '_, '_> {
                     if !rows.is_empty() {
                         let (md, truncated) = markdown::table(&rows);
                         if truncated {
-                            self.doc.warn_once(markdown::TABLE_WARNING);
+                            self.doc.warn_once(Warning::TableTruncated);
                         }
                         out.push('\n');
                         out.push_str(&md);
@@ -588,7 +586,7 @@ impl Slide<'_, '_, '_> {
         let target = match self.rel(rid) {
             Some(rel) if !rel.external => ooxml::resolve_part(self.part, &rel.target),
             _ => {
-                self.doc.warn("A chart could not be read.");
+                self.doc.warn(Warning::ChartUnreadable);
                 return Ok("[unsupported chart]".to_string());
             }
         };
@@ -597,7 +595,7 @@ impl Slide<'_, '_, '_> {
             .read(&target)?
             .and_then(|bytes| chart_markdown(&bytes));
         Ok(md.unwrap_or_else(|| {
-            self.doc.warn("A chart could not be read.");
+            self.doc.warn(Warning::ChartUnreadable);
             "[unsupported chart]".to_string()
         }))
     }
@@ -609,12 +607,12 @@ impl Slide<'_, '_, '_> {
         let (target, external) = match self.rel(rid) {
             Some(rel) => (ooxml::resolve_part(self.part, &rel.target), rel.external),
             None => {
-                self.doc.warn("An image reference could not be resolved.");
+                self.doc.warn(Warning::ImageReference);
                 return Ok(markdown::image(alt, None));
             }
         };
         if external {
-            self.doc.warn("An externally linked image was skipped.");
+            self.doc.warn(Warning::ExternalImage);
             return Ok(markdown::image(alt, None));
         }
         match self.archive.read(&target)? {
@@ -632,7 +630,7 @@ impl Slide<'_, '_, '_> {
                 })
             }
             None => {
-                self.doc.warn("An embedded image could not be found.");
+                self.doc.warn(Warning::ImageMissing);
                 Ok(markdown::image(alt, None))
             }
         }
@@ -911,7 +909,7 @@ mod tests {
             r#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr>{cells}</a:tr><a:tr>{cells}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#
         );
         let doc = convert_deck(deck("", &[&slide, &slide])).unwrap();
-        assert_eq!(doc.warnings, vec![markdown::TABLE_WARNING.to_string()]);
+        assert_eq!(doc.warnings, [Warning::TableTruncated]);
         let header = doc.markdown.lines().find(|l| l.starts_with('|')).unwrap();
         assert_eq!(header.matches('|').count(), markdown::MAX_TABLE_COLUMNS + 1);
     }

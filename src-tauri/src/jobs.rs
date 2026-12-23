@@ -9,7 +9,7 @@ use omnimark_core::output::{write_atomic, OutputAllocator};
 use omnimark_core::zip_output::{write_zip_file, ZipOutput, ZipWritten};
 use omnimark_core::{
     convert_isolated, CancelToken, ConvertContext, ConvertError, ConvertOptions, ErrorKind,
-    Registry,
+    Registry, Warning,
 };
 use serde::Serialize;
 
@@ -34,7 +34,7 @@ pub enum ConvertEvent {
     FileFinished {
         path: String,
         output: String,
-        warnings: Vec<String>,
+        warnings: Vec<ShownWarning>,
         /// Set for a `.zip`: how it was written and how many files were converted or skipped.
         zip: Option<ZipInfo>,
     },
@@ -53,6 +53,23 @@ pub enum ConvertEvent {
     },
 }
 
+/// A warning and its English text, for a kind the interface has no words for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShownWarning {
+    #[serde(flatten)]
+    pub warning: Warning,
+    pub message: String,
+}
+
+impl From<Warning> for ShownWarning {
+    fn from(warning: Warning) -> Self {
+        Self {
+            message: warning.to_string(),
+            warning,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ZipInfo {
@@ -67,7 +84,7 @@ pub struct BatchRequest {
     pub options: ConvertOptions,
     pub workers: usize,
     /// Added to the warnings of every finished document (for example "OCR was skipped").
-    pub ocr_warning: Option<String>,
+    pub ocr_warning: Option<Warning>,
     pub zip_output: ZipOutput,
 }
 
@@ -210,7 +227,12 @@ fn convert_one(
             emit(ConvertEvent::FileFinished {
                 path: shown,
                 output: target.markdown_path.display().to_string(),
-                warnings: document.warnings.into_iter().chain(ocr_warning).collect(),
+                warnings: document
+                    .warnings
+                    .into_iter()
+                    .chain(ocr_warning)
+                    .map(ShownWarning::from)
+                    .collect(),
                 zip: None,
             });
             Outcome::Ok
@@ -240,6 +262,7 @@ fn finish_zip(
             .warnings
             .into_iter()
             .chain(request.ocr_warning.clone())
+            .map(ShownWarning::from)
             .collect(),
         zip: Some(ZipInfo {
             mode: request.zip_output,
@@ -371,7 +394,9 @@ mod tests {
             output_dir: dir.path().join("out"),
             options: ConvertOptions::default(),
             workers: 1,
-            ocr_warning: Some("OCR was skipped: none.".into()),
+            ocr_warning: Some(Warning::OcrSkipped {
+                reason: "none".into(),
+            }),
             zip_output: ZipOutput::default(),
         };
         let events = collect(
@@ -379,7 +404,7 @@ mod tests {
             &request,
             &CancelToken::new(),
         );
-        assert!(events.iter().any(|e| matches!(e, ConvertEvent::FileFinished { warnings, .. } if warnings == &vec!["OCR was skipped: none.".to_string()])));
+        assert!(events.iter().any(|e| matches!(e, ConvertEvent::FileFinished { warnings, .. } if warnings.len() == 1 && warnings[0].message == "OCR was skipped: none.")));
     }
 
     fn write_zip(path: &std::path::Path) {
@@ -685,7 +710,9 @@ mod tests {
     fn ocr_warning_is_not_added_to_audio_files() {
         let dir = tempfile::tempdir().unwrap();
         let mut request = audio_request(dir.path(), &["a.mp3", "b.txt"], speech(|_| true), 1);
-        request.ocr_warning = Some("OCR was skipped: none.".into());
+        request.ocr_warning = Some(Warning::OcrSkipped {
+            reason: "none".into(),
+        });
         let registry = default_registry(&RegistryConfig::default());
         let events = collect(&registry, &request, &CancelToken::new());
         let warned = |file: &Path| {

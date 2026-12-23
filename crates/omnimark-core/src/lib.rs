@@ -16,6 +16,7 @@ pub mod ocr;
 pub mod ooxml;
 pub mod output;
 pub mod registry;
+pub mod warning;
 pub mod xml;
 pub mod zip_output;
 
@@ -24,3 +25,4 @@ pub use document::{ConvertOptions, Document, DEFAULT_MAX_FILE_SIZE};
 pub use error::{ConvertError, ErrorKind, Result};
 pub use info::{FileInfo, Input};
 pub use registry::{convert_isolated, ConvertContext, Converter, Priority, Registry};
+pub use warning::Warning;

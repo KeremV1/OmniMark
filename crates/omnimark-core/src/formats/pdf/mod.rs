@@ -10,10 +10,11 @@ use pdfium_render::prelude::*;
 
 use crate::error::{ConvertError, Result};
 use crate::ocr::{
-    block_plain, from_dynamic, DocumentOcr, OcrImage, DECODE_WARNING, MAX_DECODE_ALLOC,
-    MAX_INPUT_DIMENSION, MAX_OCR_SIDE, NO_PAGE_TEXT,
+    block_plain, from_dynamic, DocumentOcr, OcrImage, MAX_DECODE_ALLOC, MAX_INPUT_DIMENSION,
+    MAX_OCR_SIDE, NO_PAGE_TEXT,
 };
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 use layout::{Glyph, PlacedBlock, Word};
@@ -96,10 +97,6 @@ struct PageData {
 struct Round {
     pages: Vec<RawPage>,
     page_count: usize,
-}
-
-pub(crate) fn no_text_layer_warning(page: usize) -> String {
-    format!("Page {page} has no text layer (scanned?); enable OCR to read it.")
 }
 
 impl Converter for PdfConverter {
@@ -215,7 +212,7 @@ fn extract_round(
             if ocr_on {
                 scan = render_scan(&page, result);
             } else {
-                result.warn(no_text_layer_warning(i + 1));
+                result.warn(Warning::PageWithoutText { page: i + 1 });
             }
         } else if ocr_on {
             images = page_images(&page, round_bytes, result);
@@ -253,7 +250,7 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
             continue;
         };
         let (Ok(w), Ok(h)) = (image.width(), image.height()) else {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         };
         let too_big = w <= 0
@@ -262,17 +259,17 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
             || h as u32 > MAX_INPUT_DIMENSION
             || (w as u64) * (h as u64) * 4 > MAX_DECODE_ALLOC;
         if too_big {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         }
         let estimate = (w as usize) * (h as usize) * 4;
         if used > 0 && used.saturating_add(estimate) > budget {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             break;
         }
         used = used.saturating_add(estimate);
         let Ok(bounds) = object.bounds() else {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         };
         match image.get_raw_image() {
@@ -281,7 +278,7 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
                     images.push((page_height - bounds.top().value, prepared));
                 }
             }
-            Err(_) => result.warn_once(DECODE_WARNING),
+            Err(_) => result.warn_once(Warning::OcrImagesSkipped),
         }
     }
     images.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -300,7 +297,7 @@ fn render_scan(page: &PdfPage<'_>, result: &mut Document) -> Option<OcrImage> {
     {
         Ok(image) => from_dynamic(image),
         Err(_) => {
-            result.warn_once("A scanned page could not be rendered for OCR.");
+            result.warn_once(Warning::ScanNotRendered);
             None
         }
     }
@@ -578,10 +575,7 @@ mod tests {
         .unwrap();
         assert_eq!(doc.markdown, "");
         assert!(!doc.warnings.is_empty());
-        assert_eq!(
-            doc.warnings[0],
-            "Page 1 has no text layer (scanned?); enable OCR to read it."
-        );
+        assert_eq!(doc.warnings[0], Warning::PageWithoutText { page: 1 });
     }
 
     #[test]
@@ -805,7 +799,7 @@ mod tests {
         let doc =
             convert_capped(&converter, &path, engine.clone(), 1, &CancelToken::new()).unwrap();
         assert_eq!(engine.calls(), 1, "only the first image fits");
-        assert!(doc.warnings.contains(&DECODE_WARNING.to_string()));
+        assert!(doc.warnings.contains(&Warning::OcrImagesSkipped));
         let full = Arc::new(MockEngine::default());
         let all = convert_capped(
             &converter,
@@ -815,6 +809,6 @@ mod tests {
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(!all.warnings.contains(&DECODE_WARNING.to_string()));
+        assert!(!all.warnings.contains(&Warning::OcrImagesSkipped));
     }
 }
