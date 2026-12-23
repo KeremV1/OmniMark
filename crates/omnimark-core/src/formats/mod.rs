@@ -50,6 +50,7 @@ pub fn default_registry(config: &RegistryConfig) -> Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::detect::{classify, FileKind};
     use std::path::Path;
 
     #[test]
@@ -58,7 +59,7 @@ mod tests {
         for ext in [
             "pdf", "docx", "xlsx", "xlsm", "xls", "ods", "pptx", "html", "htm", "csv", "txt", "md",
             "markdown", "json", "jsonl", "zip", "jpg", "jpeg", "png", "webp", "gif", "bmp", "tif",
-            "tiff", "mp3", "m4a", "wav", "flac", "ogg",
+            "tiff", "mp3", "m4a", "m4b", "wav", "flac", "ogg", "oga", "opus",
         ] {
             assert!(
                 registry.accepts_any(Path::new(&format!("f.{ext}")), b""),
@@ -70,8 +71,10 @@ mod tests {
         let mut opus = b"OggS".to_vec();
         opus.resize(28, 0);
         opus.extend_from_slice(b"OpusHead");
-        assert!(!registry.accepts_any(Path::new("voice.opus"), &opus));
-        assert!(!registry.accepts_any(Path::new("voice.ogg"), &opus));
+        for name in ["voice.opus", "WhatsApp Ptt.ogg", "voice.mp3", "voice"] {
+            assert!(registry.accepts_any(Path::new(name), &opus), "{name}");
+            assert_eq!(classify(Path::new(name), &opus), FileKind::Audio, "{name}");
+        }
         let mut theora = b"OggS".to_vec();
         theora.resize(28, 0);
         theora.extend_from_slice(b"\x80theora");

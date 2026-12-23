@@ -78,6 +78,7 @@ fn every_format_is_transcribed() {
         "audio/alac.m4a",
         "audio/count.flac",
         "audio/count.ogg",
+        "audio/opus.opus",
     ] {
         let (result, progress) = run(&model, &fixture(name));
         let transcript = result.unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -96,6 +97,17 @@ fn every_format_is_transcribed() {
             assert_eq!(transcript.album.as_deref(), Some("Album Name Test String"));
         }
     }
+}
+
+/// 16 kHz and 16 kbit/s, and almost nothing is stored for the pause between the two halves.
+#[test]
+fn a_voice_message_is_transcribed() {
+    let Some(model) = model() else { return };
+    let (result, _) = run(&model, &fixture("audio/voice-message.opus"));
+    let transcript = result.unwrap();
+    assert_eq!(heard(&transcript), 5, "{transcript:?}");
+    assert!(transcript.duration_ms.abs_diff(15_885) < 100);
+    assert!(!transcript.truncated);
 }
 
 /// White noise of about -55 dB, louder than what the helper takes for silence.
@@ -269,8 +281,13 @@ fn bad_input_has_a_clear_kind() {
     let cut = dir.path().join("cut.m4a");
     std::fs::write(&cut, &m4a[..m4a.len() / 2]).unwrap();
     assert_eq!(kind(run(none, &cut).0), AudioErrorKind::Corrupt);
-    let opus = fixture("audio/opus.opus");
-    assert_eq!(kind(run(none, &opus).0), AudioErrorKind::UnsupportedFormat);
+    let mut surround = std::fs::read(fixture("audio/opus.opus")).unwrap();
+    // Three channels, which need a mapping table this file does not have.
+    let head = surround.windows(8).position(|w| w == b"OpusHead").unwrap();
+    surround[head + 9] = 3;
+    let channels = dir.path().join("channels.opus");
+    std::fs::write(&channels, surround).unwrap();
+    assert!(run(none, &channels).0.is_err());
     let mut header = std::fs::read(fixture("markitdown/files/test.wav")).unwrap();
     let format = header.windows(4).position(|w| w == b"fmt ").unwrap();
     header[format + 12..format + 16].copy_from_slice(&4_294_967_291_u32.to_le_bytes());

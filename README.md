@@ -57,10 +57,10 @@ The app checks for new versions at startup and offers to install them; nothing i
 | HTML | `.html`, `.htm` | Page content; scripts and styles removed |
 | Images | `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.bmp`, `.tif`, `.tiff` | EXIF/XMP metadata, optional OCR |
 | Text | `.txt`, `.md`, `.markdown`, `.json`, `.jsonl`, `.csv` | Plain text; JSON as a code block; CSV as a Markdown table |
-| Audio | `.mp3`, `.m4a`, `.wav`, `.flac`, `.ogg` (Vorbis) | Title, artist and album from the file's tags, then the spoken text in paragraphs; in recordings of 5 minutes or more, each paragraph starts with its time |
+| Audio | `.mp3`, `.m4a`, `.m4b`, `.wav`, `.flac`, `.ogg`, `.oga`, `.opus` (WhatsApp and Telegram voice messages) | Title, artist and album from the file's tags, then the spoken text in paragraphs; in recordings of 5 minutes or more, each paragraph starts with its time |
 | ZIP | `.zip` | Every supported file inside, except audio. Output as a folder with the same structure (default), one combined `.md`, or a `.zip` of Markdown files |
 
-Not supported: Opus audio (used by WhatsApp and Telegram voice messages), video files, and audio inside ZIP archives.
+Not supported: video files, and audio inside ZIP archives.
 
 ## Installation
 

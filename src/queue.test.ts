@@ -190,7 +190,7 @@ describe('audio rows', () => {
   });
 
   it('that are unsupported keep the reason for the details', () => {
-    const error = { kind: 'unsupportedOpus' as const, message: 'Opus audio is not supported' };
+    const error = { kind: 'unsupportedAudio' as const, message: 'this audio format is not supported' };
     const s = addEntries(emptyQueue(), [
       { ...audio, supported: false, error },
       { ...audio, path: '/x.xyz', supported: false, error: null },

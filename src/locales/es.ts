@@ -48,7 +48,6 @@ const es: Messages = {
   'notice.truncated': 'Demasiados archivos seleccionados; solo se añadieron los primeros {n}.',
   'error.unsupported': 'Este tipo de archivo no es compatible.',
   'error.unsupportedAudio': 'Este formato de audio no es compatible. Convierte antes el archivo a MP3 o M4A.',
-  'error.unsupportedOpus': 'El audio Opus (mensajes de voz de WhatsApp y Telegram) no es compatible. Convierte antes el archivo a MP3 o M4A.',
   'error.corrupt': 'El archivo está dañado o no se puede leer.',
   'error.encrypted': 'El archivo está protegido con contraseña.',
   'error.tooLarge': 'El archivo es demasiado grande.',

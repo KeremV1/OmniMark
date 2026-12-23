@@ -44,9 +44,9 @@ pub fn mime_for_extension(ext: &str) -> Option<&'static str> {
         "heic" => "image/heic",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
-        "m4a" => "audio/mp4",
+        "m4a" | "m4b" => "audio/mp4",
         "flac" => "audio/flac",
-        "ogg" => "audio/ogg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
         _ => return None,
     })
 }
@@ -83,12 +83,10 @@ fn has_ogg_stream(bytes: &[u8], mark: &[u8]) -> bool {
             .any(|w| w == mark)
 }
 
-/// Content that an audio extension must not claim: a document, image or video with the wrong name,
-/// and Ogg files without a decoder here (Opus, video). Plain text proves nothing, and the MP4 family
-/// uses the same marks for audio and video.
+/// Content that an audio extension must not claim: a document, image or video with the wrong name.
+/// Plain text proves nothing, and the MP4 family uses the same marks for audio and video.
 fn is_not_audio(mime: &str) -> bool {
     match mime {
-        "audio/opus" => true,
         "text/plain" | "video/mp4" | "video/x-m4v" | "video/quicktime" => false,
         _ => !mime.starts_with("audio/"),
     }
@@ -96,9 +94,6 @@ fn is_not_audio(mime: &str) -> bool {
 
 /// Why a file that no converter takes is refused. Audio gets a reason the user can act on.
 pub fn refusal(path: &Path, head: &[u8]) -> ConvertError {
-    if is_ogg_opus(head) {
-        return ConvertError::UnsupportedOpus;
-    }
     // WMA and WMV files have the same content type.
     let is_audio = extension_of(path).as_deref() == Some("wma")
         || sniff(head)
@@ -109,11 +104,6 @@ pub fn refusal(path: &Path, head: &[u8]) -> ConvertError {
     } else {
         ConvertError::Unsupported
     }
-}
-
-/// Looks at all streams the file starts with; `infer` sees only the first one.
-pub(crate) fn is_ogg_opus(bytes: &[u8]) -> bool {
-    has_ogg_stream(bytes, b"OpusHead") && !is_ogg_video(bytes)
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -315,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_names_opus_only_when_the_file_holds_it() {
+    fn a_refusal_says_when_the_file_is_audio() {
         let read = |name: &str| {
             std::fs::read(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -325,13 +315,6 @@ mod tests {
             .unwrap()
         };
         let kind = |name: &str, head: &[u8]| refusal(Path::new(name), head).kind();
-        let opus = read("opus.opus");
-        for name in ["voice.opus", "WhatsApp Ptt.ogg", "voice.mp3", "voice"] {
-            assert_eq!(kind(name, &opus), ErrorKind::UnsupportedOpus, "{name}");
-        }
-        // The name alone proves nothing.
-        assert_eq!(kind("voice.opus", b"\0\0\0"), ErrorKind::Unsupported);
-
         let audio = ErrorKind::UnsupportedAudio;
         assert_eq!(kind("a.amr", b"#!AMR\n\x3c\0\0\0\0\0"), audio);
         assert_eq!(kind("a.ogg", &read("count.ogg")), audio);
@@ -340,7 +323,7 @@ mod tests {
 
         assert_eq!(kind("a.wmv", asf), ErrorKind::Unsupported);
         assert_eq!(kind("a.xyz", &[0; 16]), ErrorKind::Unsupported);
-        let mut video = opus[..64].to_vec();
+        let mut video = read("opus.opus")[..64].to_vec();
         video.extend_from_slice(b"\x80theora");
         assert_eq!(kind("a.ogv", &video), ErrorKind::Unsupported);
     }

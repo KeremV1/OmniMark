@@ -6,6 +6,11 @@ All notable changes to OmniMark are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Opus audio: voice messages from WhatsApp and Telegram (`.opus`, `.ogg`, `.oga`) are transcribed. Audio
+  books and podcasts in `.m4b` files are accepted too.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -20,7 +20,6 @@ export type FileKind =
 export type ErrorKind =
   | 'unsupported'
   | 'unsupportedAudio'
-  | 'unsupportedOpus'
   | 'corrupt'
   | 'encrypted'
   | 'tooLarge'
@@ -156,7 +155,7 @@ export type ConvertEvent =
 export const SUPPORTED_EXTENSIONS = [
   'pdf', 'docx', 'xlsx', 'xlsm', 'xls', 'ods', 'pptx', 'html', 'htm', 'csv', 'txt', 'md', 'markdown', 'json', 'jsonl',
   'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'zip',
-  'mp3', 'm4a', 'wav', 'flac', 'ogg',
+  'mp3', 'm4a', 'm4b', 'wav', 'flac', 'ogg', 'oga', 'opus',
 ];
 
 export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean }> {

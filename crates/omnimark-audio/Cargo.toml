@@ -12,6 +12,7 @@ omnimark-core = { path = "../omnimark-core" }
 serde_json.workspace = true
 num_cpus.workspace = true
 symphonia.workspace = true
+symphonia-adapter-libopus.workspace = true
 whisper-rs.workspace = true
 
 [dev-dependencies]

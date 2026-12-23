@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 pub enum ErrorKind {
     Unsupported,
     UnsupportedAudio,
-    UnsupportedOpus,
     Corrupt,
     Encrypted,
     TooLarge,
@@ -26,8 +25,6 @@ pub enum ConvertError {
     Unsupported,
     #[error("this audio format is not supported; convert the file to MP3 or M4A first")]
     UnsupportedAudio,
-    #[error("Opus audio (WhatsApp and Telegram voice messages) is not supported; convert the file to MP3 or M4A first")]
-    UnsupportedOpus,
     #[error("corrupt or unreadable file: {0}")]
     Corrupt(String),
     #[error("file is password protected")]
@@ -57,7 +54,6 @@ impl ConvertError {
         match self {
             Self::Unsupported => ErrorKind::Unsupported,
             Self::UnsupportedAudio => ErrorKind::UnsupportedAudio,
-            Self::UnsupportedOpus => ErrorKind::UnsupportedOpus,
             Self::Corrupt(_) => ErrorKind::Corrupt,
             Self::Encrypted => ErrorKind::Encrypted,
             Self::TooLarge { .. } => ErrorKind::TooLarge,

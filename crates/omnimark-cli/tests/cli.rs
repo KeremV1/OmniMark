@@ -282,7 +282,7 @@ fn audio_without_a_model_names_the_command_and_other_files_convert() {
 }
 
 #[test]
-fn an_opus_file_is_refused_with_the_reason() {
+fn an_opus_file_asks_for_a_speech_model() {
     let dir = tempfile::tempdir().unwrap();
     let voice = dir.path().join("voice.ogg");
     let opus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
@@ -296,11 +296,7 @@ fn an_opus_file_is_refused_with_the_reason() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("Opus audio (WhatsApp and Telegram voice messages) is not supported"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("MP3 or M4A"), "{stderr}");
+    assert!(stderr.contains("models fetch whisper-advanced"), "{stderr}");
 }
 
 /// A stand-in for the speech helper: a script that waits for the request and sends `replies`.

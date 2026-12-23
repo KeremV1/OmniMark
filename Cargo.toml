@@ -36,6 +36,7 @@ dirs = "7.0.0"
 fs4 = "1.1.1"
 num_cpus = "1.17.0"
 symphonia = { version = "0.6.1", default-features = false, features = ["opt-simd", "aac", "alac", "flac", "mp3", "pcm", "adpcm", "vorbis", "isomp4", "ogg", "wav", "id3v1", "id3v2"] }
+symphonia-adapter-libopus = "0.3.0"
 whisper-rs = "0.16.0"
 windows = { version = "0.62.2", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams"] }
 ab_glyph = "0.2.32"

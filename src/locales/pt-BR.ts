@@ -48,7 +48,6 @@ const ptBR: Messages = {
   'notice.truncated': 'Arquivos demais selecionados; apenas os primeiros {n} foram adicionados.',
   'error.unsupported': 'Este tipo de arquivo não é suportado.',
   'error.unsupportedAudio': 'Este formato de áudio não é suportado. Converta o arquivo para MP3 ou M4A primeiro.',
-  'error.unsupportedOpus': 'O áudio Opus (mensagens de voz do WhatsApp e do Telegram) não é suportado. Converta o arquivo para MP3 ou M4A primeiro.',
   'error.corrupt': 'O arquivo está corrompido ou não pode ser lido.',
   'error.encrypted': 'O arquivo é protegido por senha.',
   'error.tooLarge': 'O arquivo é grande demais.',

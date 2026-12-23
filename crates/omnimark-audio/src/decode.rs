@@ -3,9 +3,11 @@
 
 use std::fs::File;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use omnimark_core::audio::{AudioError, AudioErrorKind};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::well_known::{FORMAT_ID_FLAC, FORMAT_ID_MP3, FORMAT_ID_WAVE};
@@ -14,6 +16,7 @@ use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::{MetadataOptions, StandardTag};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::Duration;
+use symphonia_adapter_libopus::OpusDecoder;
 
 /// Sample rates outside this range come from a damaged header.
 const RATES: std::ops::RangeInclusive<u32> = 1_000..=768_000;
@@ -77,6 +80,17 @@ fn probe(media: Box<dyn MediaSource>, hint: &Hint) -> Result<Box<dyn FormatReade
     )
 }
 
+/// Symphonia's own decoders and libopus.
+fn codecs() -> &'static CodecRegistry {
+    static CODECS: OnceLock<CodecRegistry> = OnceLock::new();
+    CODECS.get_or_init(|| {
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_audio_decoder::<OpusDecoder>();
+        codecs
+    })
+}
+
 impl Stream {
     fn open(format: &dyn FormatReader) -> Result<Self, AudioError> {
         let no_codec = || {
@@ -93,7 +107,7 @@ impl Stream {
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(no_codec)?;
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| error(AudioErrorKind::UnsupportedFormat, e))?;
         // An MP4 file states the rate twice, and the decoder follows the inner one.
@@ -352,13 +366,14 @@ mod tests {
         assert!((seconds - expected).abs() < 0.15, "{seconds} {expected}");
     }
 
-    const INTACT: [(&str, &str); 6] = [
+    const INTACT: [(&str, &str); 7] = [
         ("a.wav", "markitdown/files/test.wav"),
         ("a.mp3", "markitdown/files/test.mp3"),
         ("a.m4a", "markitdown/files/test.m4a"),
         ("b.m4a", "audio/alac.m4a"),
         ("a.flac", "audio/count.flac"),
         ("a.ogg", "audio/count.ogg"),
+        ("a.opus", "audio/opus.opus"),
     ];
 
     #[test]
@@ -424,6 +439,7 @@ mod tests {
         for (name, file) in [
             ("a.mp3", "markitdown/files/test.mp3"),
             ("a.ogg", "audio/count.ogg"),
+            ("a.opus", "audio/opus.opus"),
         ] {
             let one = fixture(file);
             let (seconds, _, damaged) = read(name, &[one.clone(), one].concat());
