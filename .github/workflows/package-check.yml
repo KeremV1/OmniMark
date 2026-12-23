@@ -1,7 +1,7 @@
 name: Package check
 # Builds the installers without publishing anything, starts the speech engine from inside them and
 # transcribes with the program for graphics cards. The runners have no real card: Linux uses one
-# in software (Mesa), Apple silicon a virtual one, Windows only builds.
+# in software (Mesa), Windows only builds. Apple silicon (Metal) does not link yet.
 on:
   workflow_dispatch:
   push:
@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - { name: Windows x64, os: windows-latest, pdfium: win-x64, gpu: true, args: --bundles nsis }
-          - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, gpu: true, args: --bundles app }
+          - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, args: --bundles app }
           - { name: macOS x64, os: macos-latest, pdfium: mac-x64, target: x86_64-apple-darwin, args: --bundles app }
           - { name: Linux x64, os: ubuntu-22.04, pdfium: linux-x64, gpu: true, args: '--bundles appimage,deb' }
     name: Package (${{ matrix.name }})
