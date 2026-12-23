@@ -55,4 +55,5 @@ The models are used as unmodified data files and are not redistributed with Omni
 
 The files under `tests/fixtures/markitdown/` were taken from Microsoft's
 [MarkItDown](https://github.com/microsoft/markitdown) project (MIT License, Copyright (c) Microsoft
-Corporation). The license text is kept next to the fixtures. OmniMark contains no MarkItDown code.
+Corporation). The license text is kept next to the fixtures. The recordings under
+`tests/fixtures/audio/` are its `test.wav` in other formats. OmniMark contains no MarkItDown code.

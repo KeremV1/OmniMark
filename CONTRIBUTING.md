@@ -63,8 +63,9 @@ npm run typecheck
 
 OmniMark's behaviour follows Microsoft's [MarkItDown](https://github.com/microsoft/markitdown)
 (MIT), but **no MarkItDown code may be copied or translated line by line**. Behaviour is
-re-implemented in Rust from observed input/output. Test files under `tests/fixtures/markitdown/`
-are the only copied material and keep their original license notice.
+re-implemented in Rust from observed input/output. Test files under `tests/fixtures/markitdown/`,
+and the recordings made from one of them in `tests/fixtures/audio/`, are the only copied material and
+keep their original license notice.
 
 ## License
 
