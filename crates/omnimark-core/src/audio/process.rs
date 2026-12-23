@@ -23,7 +23,7 @@ pub const GPU_HELPER_ENV: &str = "OMNIMARK_AUDIO_GPU_HELPER";
 /// there is a sign of life every few seconds.
 const GPU_SILENCE: Duration = Duration::from_secs(120);
 /// For the question whether there is a card.
-const GPU_ANSWER: Duration = Duration::from_secs(20);
+const GPU_ANSWER: Duration = Duration::from_secs(60);
 const GPU_END: Duration = Duration::from_secs(5);
 
 /// The bundled name first, then the name `cargo build` produces.

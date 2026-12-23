@@ -70,7 +70,7 @@ case "$(uname -s)" in
       "$helper-gpu" --version
       # The runners for Apple silicon have a (virtual) graphics card. The program ends when its input
       # closes, so keep that open for a moment.
-      card=$(sleep 10 | "$helper-gpu" --gpu)
+      card=$(sleep 30 | "$helper-gpu" --gpu)
       echo "graphics card: $card"
       [ -n "$card" ] || { echo "the bundled program finds no graphics card" >&2; exit 1; }
     fi

@@ -23,7 +23,7 @@ enum Kind {
     Other,
 }
 
-/// The first card with its own memory.
+/// The first card with its own memory. Only looks, which is quick.
 pub fn find() -> Option<Gpu> {
     // SAFETY: plain queries of ggml's device list, which lives as long as the program; the
     // description is a valid C string.
@@ -39,11 +39,12 @@ pub fn find() -> Option<Gpu> {
             (kind, name.to_string_lossy().trim().to_string())
         })
     };
-    first_card(devices).filter(works)
+    first_card(devices)
 }
 
-/// Whisper quietly uses the processor if the card does not start.
-fn works(gpu: &Gpu) -> bool {
+/// Whisper quietly uses the processor if the card does not start. The first start can take many
+/// seconds, because the driver compiles the programs for the card.
+pub fn starts(gpu: &Gpu) -> bool {
     // SAFETY: the device comes from ggml's list; what was started is freed again.
     unsafe {
         let device = sys::ggml_backend_dev_get(gpu.device);

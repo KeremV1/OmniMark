@@ -38,7 +38,7 @@ fn main() -> ExitCode {
     }
     if std::env::args().any(|a| a == GPU_ARG) {
         exit_with_the_app();
-        return match graphics_card() {
+        return match graphics_card(false) {
             Ok(Some((_, name))) => {
                 println!("{name}");
                 ExitCode::SUCCESS
@@ -57,17 +57,24 @@ fn main() -> ExitCode {
 }
 
 /// The card this program was built for, as its position and name; `None` in the normal program,
-/// which uses the processor.
-fn graphics_card() -> Result<Option<(i32, String)>, AudioError> {
+/// which uses the processor. `start`: also make sure that it starts.
+fn graphics_card(start: bool) -> Result<Option<(i32, String)>, AudioError> {
     #[cfg(feature = "gpu")]
     {
         whisper_rs::install_logging_hooks();
-        gpu::find()
-            .map(|gpu| Some((gpu.index, gpu.name)))
-            .ok_or_else(|| AudioError::new(AudioErrorKind::Gpu, "no usable graphics card"))
+        let gpu = gpu::find()
+            .ok_or_else(|| AudioError::new(AudioErrorKind::Gpu, "no usable graphics card"))?;
+        if start && !gpu::starts(&gpu) {
+            let message = format!("{} does not start", gpu.name);
+            return Err(AudioError::new(AudioErrorKind::Helper, message));
+        }
+        Ok(Some((gpu.index, gpu.name)))
     }
     #[cfg(not(feature = "gpu"))]
-    Ok(None)
+    {
+        let _ = start;
+        Ok(None)
+    }
 }
 
 fn read_request() -> Result<Request, AudioError> {
@@ -109,7 +116,7 @@ fn run(request: &Request) -> Result<(), AudioError> {
     });
 
     let total_ms = source.seconds.map(|s| (s * 1000.0) as u64);
-    let card = graphics_card()?.map(|(index, _)| index);
+    let card = graphics_card(true)?.map(|(index, _)| index);
     let mut engine = Engine::load(&request.model, card)?;
     let mut chunker = Chunker::default();
     let mut resampler: Option<(u32, Resampler)> = None;

@@ -81,7 +81,7 @@ jobs:
           OMNIMARK_AUDIO_TEST_HELPER=$(ls "$PWD"/src-tauri/binaries/omnimark-transcriber-gpu-*)
           export OMNIMARK_AUDIO_TEST_HELPER
           # The program ends when its input closes, so keep that open for a moment.
-          card=$(sleep 10 | "$OMNIMARK_AUDIO_TEST_HELPER" --gpu)
+          card=$(sleep 30 | "$OMNIMARK_AUDIO_TEST_HELPER" --gpu)
           echo "card: $card"
           [ -n "$card" ] || { echo "no graphics card was found" >&2; exit 1; }
           # The tiny model invents text for noise on a card, unlike the models OmniMark offers.
