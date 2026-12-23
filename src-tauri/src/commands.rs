@@ -3,6 +3,7 @@
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
+use omnimark_core::audio::cpu_supported;
 use omnimark_core::audio::models::{choose_model, AudioModel};
 use omnimark_core::download::{DownloadError, DownloadProgress};
 use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size};
@@ -638,11 +639,24 @@ pub async fn download_audio_model(
     model: AudioModel,
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), AppError> {
+    fetch_audio_model(&state, model, on_event, cpu_supported()).await
+}
+
+async fn fetch_audio_model(
+    state: &AppState,
+    model: AudioModel,
+    on_event: Channel<DownloadEvent>,
+    cpu_supported: bool,
+) -> Result<(), AppError> {
+    // Hundreds of megabytes would be of no use.
+    if !cpu_supported {
+        return Err(ConvertError::UnsupportedCpu.into());
+    }
     let fetch = move |root: &Path, cancel: &CancelToken, progress: &dyn Fn(DownloadProgress)| {
         model.fetch(root, cancel, progress)
     };
-    let done = || remember_model(&state, |_| Some(model));
-    download(&state, on_event, fetch, done).await
+    let done = || remember_model(state, |_| Some(model));
+    download(state, on_event, fetch, done).await
 }
 
 #[tauri::command]
@@ -971,6 +985,21 @@ mod tests {
         assert_eq!(json(result.unwrap_err())["kind"], "downloadBusy");
         assert!(lock(&state.downloading).is_some());
         assert!(lock(&events).is_empty());
+    }
+
+    #[test]
+    fn a_speech_model_is_not_downloaded_for_a_processor_that_cannot_run_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        // Without the check, this would answer instead of the network.
+        *lock(&state.downloading) = Some(CancelToken::new());
+        for (supported, kind) in [(false, "unsupportedCpu"), (true, "downloadBusy")] {
+            let (channel, events) = recorder(|| {});
+            let fetch = fetch_audio_model(&state, AudioModel::Advanced, channel, supported);
+            let error = tauri::async_runtime::block_on(fetch).unwrap_err();
+            assert_eq!(json(error)["kind"], kind);
+            assert!(lock(&events).is_empty());
+        }
     }
 
     fn available(windows: bool, ocrs_built: bool, ocrs_models: bool) -> Availability {

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use omnimark_core::assets::{AssetSink, DirAssetSink, NullAssetSink};
 use omnimark_core::audio::models::{choose_model, AudioModel};
-use omnimark_core::audio::{locate_helper, AudioOptions, HelperTranscriber, HELPER_ENV};
+use omnimark_core::audio::{
+    cpu_supported, locate_helper, AudioOptions, HelperTranscriber, HELPER_ENV,
+};
 use omnimark_core::download::{
     default_models_root, resolve_models_root, DownloadProgress, MODELS_ENV,
 };
@@ -218,6 +220,10 @@ fn models(command: ModelsCommand) -> ExitCode {
         ModelName::WhisperStandard => Some(AudioModel::Standard),
         ModelName::WhisperAdvanced => Some(AudioModel::Advanced),
     };
+    if let Err(error) = check_processor(speech, cpu_supported()) {
+        eprintln!("error: {error}");
+        return ExitCode::FAILURE;
+    }
     let name = speech.map_or("ocrs", speech_model_name);
     let last = std::cell::Cell::new(u64::MAX);
     let progress = |p: DownloadProgress| {
@@ -245,6 +251,14 @@ fn models(command: ModelsCommand) -> ExitCode {
             eprintln!("error: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Refuses a speech model before its download when this processor could not run it.
+fn check_processor(speech: Option<AudioModel>, cpu_supported: bool) -> Result<(), ConvertError> {
+    match speech {
+        Some(_) if !cpu_supported => Err(ConvertError::UnsupportedCpu),
+        _ => Ok(()),
     }
 }
 
@@ -519,6 +533,18 @@ fn resolve_pdfium(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_speech_models_need_a_supported_processor() {
+        for model in AudioModel::ALL {
+            assert!(matches!(
+                check_processor(Some(model), false),
+                Err(ConvertError::UnsupportedCpu)
+            ));
+            assert!(check_processor(Some(model), true).is_ok());
+        }
+        assert!(check_processor(None, false).is_ok());
+    }
 
     #[test]
     fn speech_errors_say_what_to_do() {

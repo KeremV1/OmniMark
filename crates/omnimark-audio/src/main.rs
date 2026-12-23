@@ -15,7 +15,7 @@ use chunk::{samples_to_ms, Chunk, Chunker};
 use decode::Source;
 use engine::Engine;
 use omnimark_core::audio::protocol::{Reply, Request, PROTOCOL_VERSION};
-use omnimark_core::audio::{AudioError, AudioErrorKind, Segment};
+use omnimark_core::audio::{cpu_supported, AudioError, AudioErrorKind, Segment};
 use resample::Resampler;
 
 fn send(reply: &Reply) {
@@ -63,7 +63,7 @@ fn read_request() -> Result<Request, AudioError> {
 }
 
 fn run(request: &Request) -> Result<(), AudioError> {
-    if !engine::cpu_supported() {
+    if !cpu_supported() {
         return Err(AudioError::new(
             AudioErrorKind::Cpu,
             "this processor has no AVX2 support",

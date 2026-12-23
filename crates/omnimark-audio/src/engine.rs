@@ -44,21 +44,6 @@ struct Look {
     language_share: f32,
 }
 
-/// The instructions the x64 build uses (ggml's defaults with `GGML_NATIVE=OFF`).
-pub fn cpu_supported() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        std::arch::is_x86_feature_detected!("avx2")
-            && std::arch::is_x86_feature_detected!("fma")
-            && std::arch::is_x86_feature_detected!("f16c")
-            && std::arch::is_x86_feature_detected!("bmi2")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        true
-    }
-}
-
 impl Engine {
     pub fn load(model: &Path) -> Result<Self, AudioError> {
         whisper_rs::install_logging_hooks();
