@@ -171,7 +171,8 @@ fn convert_one(
         let mut last = last_reported
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if fraction - *last >= PROGRESS_STEP {
+        // Exactly 0 after progress: the conversion started over (audio without the graphics card).
+        if fraction - *last >= PROGRESS_STEP || (fraction == 0.0 && *last > 0.0) {
             *last = fraction;
             emit(ConvertEvent::Progress {
                 path: shown.clone(),

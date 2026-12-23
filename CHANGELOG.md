@@ -6,6 +6,22 @@ All notable changes to OmniMark are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
+### Added
+
+- Transcription on the graphics card. A 12-minute recording took 21 seconds instead of 7 and a half minutes
+  with the Advanced model (NVIDIA GeForce RTX 4050 laptop). It needs a card with its own memory, and is on
+  by default on Windows. On Linux it is experimental: turn it on in Settings > Audio. If the card cannot be
+  used, the processor takes over and the finished file says so.
+
+### Changed
+
+- Scanned PDFs on Windows are read about twice as fast: up to four pages are recognized at the same time.
+  This needs more memory while it runs.
+- The built-in OCR engine of macOS and Linux (ocrs) takes about half as long.
+- The Windows installer grows from 9 MB to 16 MB, because of the program for graphics cards.
+
 ## [0.4.0] - 2026-12-23
 
 ### Added
@@ -101,7 +117,8 @@ First public beta.
 - Interface in English, Türkçe, Русский, Deutsch, Español, Français and Português (Brasil).
 - Automatic update check, which can be turned off in Settings.
 
-[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/KeremV1/OmniMark/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/KeremV1/OmniMark/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KeremV1/OmniMark/compare/v0.2.0...v0.2.1

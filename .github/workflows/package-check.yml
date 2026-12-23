@@ -1,9 +1,11 @@
 name: Package check
-# Builds the installers without publishing anything and starts the speech engine from inside them.
+# Builds the installers without publishing anything, starts the speech engine from inside them and
+# transcribes with the program for graphics cards. The runners have no real card: Linux uses one
+# in software (Mesa), Windows only builds. Apple silicon (Metal) does not link yet.
 on:
   workflow_dispatch:
   push:
-    branches: ['m3/**']
+    branches: ['m5/**']
 concurrency:
   group: package-${{ github.ref }}
   cancel-in-progress: true
@@ -13,10 +15,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows x64, os: windows-latest, pdfium: win-x64, args: --bundles nsis }
+          - { name: Windows x64, os: windows-latest, pdfium: win-x64, gpu: true, args: --bundles nsis }
           - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, args: --bundles app }
           - { name: macOS x64, os: macos-latest, pdfium: mac-x64, target: x86_64-apple-darwin, args: --bundles app }
-          - { name: Linux x64, os: ubuntu-22.04, pdfium: linux-x64, args: '--bundles appimage,deb' }
+          - { name: Linux x64, os: ubuntu-22.04, pdfium: linux-x64, gpu: true, args: '--bundles appimage,deb' }
     name: Package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     steps:
@@ -48,12 +50,39 @@ jobs:
           powershell -ExecutionPolicy Bypass -File scripts/fetch-pdfium.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File scripts/fetch-vulkan-sdk.ps1 C:\vulkan-sdk
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:VULKAN_SDK = 'C:\vulkan-sdk'
+          powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1 -Gpu -TargetDir C:\omnimark-gpu
           exit $LASTEXITCODE
       - name: Native parts (macOS/Linux)
         if: runner.os != 'Windows'
         run: |
           bash scripts/fetch-pdfium.sh ${{ matrix.pdfium }}
           bash scripts/build-audio-helper.sh ${{ matrix.target }}
+          if [ "${{ matrix.gpu }}" = true ]; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get install -y libvulkan1 mesa-vulkan-drivers
+              bash scripts/fetch-vulkan-sdk.sh "$RUNNER_TEMP/vulkan-sdk"
+              export VULKAN_SDK="$RUNNER_TEMP/vulkan-sdk/x86_64"
+            fi
+            bash scripts/build-audio-helper.sh --gpu ${{ matrix.target }}
+          fi
+      - name: Transcribe with the graphics card
+        if: matrix.gpu && runner.os != 'Windows'
+        env:
+          OMNIMARK_AUDIO_TEST_MODEL: ${{ runner.temp }}/ggml-tiny-q5_1.bin
+          # Lets ggml use the software card, which it skips by default.
+          GGML_VK_VISIBLE_DEVICES: ${{ runner.os == 'Linux' && '0' || '' }}
+        run: |
+          bash scripts/fetch-test-model.sh "$OMNIMARK_AUDIO_TEST_MODEL"
+          [ "$RUNNER_OS" = Linux ] || unset GGML_VK_VISIBLE_DEVICES
+          OMNIMARK_AUDIO_TEST_HELPER=$(ls "$PWD"/src-tauri/binaries/omnimark-transcriber-gpu-*)
+          export OMNIMARK_AUDIO_TEST_HELPER
+          echo "card: $("$OMNIMARK_AUDIO_TEST_HELPER" --gpu)"
+          # The tiny model invents text for noise on a card, unlike the models OmniMark offers.
+          cargo test --release -p omnimark-audio --test helper -- --skip noise
       - run: npm ci
       - name: Build the package
         shell: bash
@@ -61,7 +90,7 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
         run: |
           echo '{"bundle":{"createUpdaterArtifacts":false}}' > no-updater.json
-          npm run tauri build -- ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ matrix.args }} --config no-updater.json
+          npm run tauri build -- ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ matrix.args }} ${{ matrix.gpu && '--config src-tauri/tauri.gpu.conf.json' || '' }} --config no-updater.json
       - name: Check the package
         shell: bash
-        run: bash scripts/check-bundle.sh ${{ matrix.target }}
+        run: bash scripts/check-bundle.sh ${{ matrix.gpu && '--gpu' || '' }} ${{ matrix.target }}

@@ -72,7 +72,8 @@ fn convert_error(error: AudioError) -> ConvertError {
         AudioErrorKind::Model => ConvertError::ModelUnusable(message),
         AudioErrorKind::Memory => ConvertError::OutOfMemory,
         AudioErrorKind::Cpu => ConvertError::UnsupportedCpu,
-        AudioErrorKind::Helper => ConvertError::EngineFailed(message),
+        // `Gpu` does not get here: the processor takes over.
+        AudioErrorKind::Helper | AudioErrorKind::Gpu => ConvertError::EngineFailed(message),
     }
 }
 
@@ -104,6 +105,9 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
     }
     if transcript.truncated {
         document.warn(Warning::AudioIncomplete);
+    }
+    if transcript.gpu_failed {
+        document.warn(Warning::GpuFailed);
     }
     document
 }
@@ -308,6 +312,7 @@ mod tests {
             artist: Some("A".into()),
             album: Some("B".into()),
             truncated: true,
+            gpu_failed: true,
             ..Transcript::default()
         };
         let doc = render(&t, "file", "Konuşma algılanmadı.");
@@ -315,7 +320,14 @@ mod tests {
             doc.markdown,
             "# Song \\*1\\*\n\nArtist: A\n\nAlbum: B\n\nKonuşma algılanmadı."
         );
-        assert_eq!(doc.warnings, [Warning::NoSpeech, Warning::AudioIncomplete]);
+        assert_eq!(
+            doc.warnings,
+            [
+                Warning::NoSpeech,
+                Warning::AudioIncomplete,
+                Warning::GpuFailed
+            ]
+        );
         // The gap can be anywhere, so the warning must not promise the text before it is complete.
         assert_eq!(
             Warning::AudioIncomplete.to_string(),
@@ -435,6 +447,7 @@ mod tests {
             (AudioErrorKind::Memory, ErrorKind::OutOfMemory),
             (AudioErrorKind::Cpu, ErrorKind::UnsupportedCpu),
             (AudioErrorKind::Helper, ErrorKind::EngineFailed),
+            (AudioErrorKind::Gpu, ErrorKind::EngineFailed),
         ] {
             let fake = Fake(Err(AudioError::new(kind, "x")));
             let error = convert(path.clone(), Some(fake), 1_000).unwrap_err();

@@ -5,6 +5,8 @@
 mod chunk;
 mod decode;
 mod engine;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod level;
 mod resample;
 
@@ -14,7 +16,7 @@ use std::process::ExitCode;
 use chunk::{samples_to_ms, Chunk, Chunker};
 use decode::Source;
 use engine::Engine;
-use omnimark_core::audio::protocol::{Reply, Request, PROTOCOL_VERSION};
+use omnimark_core::audio::protocol::{Reply, Request, GPU_ARG, PROTOCOL_VERSION};
 use omnimark_core::audio::{cpu_supported, AudioError, AudioErrorKind, Segment};
 use resample::Resampler;
 
@@ -34,6 +36,16 @@ fn main() -> ExitCode {
         println!("omnimark-audio {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    if std::env::args().any(|a| a == GPU_ARG) {
+        exit_with_the_app();
+        return match graphics_card() {
+            Ok(Some((_, name))) => {
+                println!("{name}");
+                ExitCode::SUCCESS
+            }
+            _ => ExitCode::FAILURE,
+        };
+    }
     match read_request().and_then(|request| run(&request)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(AudioError::Engine { kind, message }) => {
@@ -42,6 +54,20 @@ fn main() -> ExitCode {
         }
         Err(AudioError::Cancelled) => ExitCode::FAILURE,
     }
+}
+
+/// The card this program was built for, as its position and name; `None` in the normal program,
+/// which uses the processor.
+fn graphics_card() -> Result<Option<(i32, String)>, AudioError> {
+    #[cfg(feature = "gpu")]
+    {
+        whisper_rs::install_logging_hooks();
+        gpu::find()
+            .map(|gpu| Some((gpu.index, gpu.name)))
+            .ok_or_else(|| AudioError::new(AudioErrorKind::Gpu, "no usable graphics card"))
+    }
+    #[cfg(not(feature = "gpu"))]
+    Ok(None)
 }
 
 fn read_request() -> Result<Request, AudioError> {
@@ -55,11 +81,16 @@ fn read_request() -> Result<Request, AudioError> {
     if request.protocol != PROTOCOL_VERSION {
         return Err(bad("different protocol version".into()));
     }
+    exit_with_the_app();
+    Ok(request)
+}
+
+/// The app keeps stdin open as long as it needs this program.
+fn exit_with_the_app() {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        std::process::exit(1);
+        std::process::exit(2);
     });
-    Ok(request)
 }
 
 fn run(request: &Request) -> Result<(), AudioError> {
@@ -78,7 +109,8 @@ fn run(request: &Request) -> Result<(), AudioError> {
     });
 
     let total_ms = source.seconds.map(|s| (s * 1000.0) as u64);
-    let mut engine = Engine::load(&request.model)?;
+    let card = graphics_card()?.map(|(index, _)| index);
+    let mut engine = Engine::load(&request.model, card)?;
     let mut chunker = Chunker::default();
     let mut resampler: Option<(u32, Resampler)> = None;
     let (mut mono, mut converted) = (Vec::new(), Vec::new());

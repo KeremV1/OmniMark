@@ -1,5 +1,6 @@
 //! Runs the real helper. Tests that need a model use `OMNIMARK_AUDIO_TEST_MODEL` (CI: the tiny
-//! Whisper model, never offered to users) and are skipped without it.
+//! Whisper model, never offered to users) and are skipped without it. `OMNIMARK_AUDIO_TEST_HELPER`
+//! names another helper to test, such as a finished one for graphics cards.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -24,8 +25,12 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+fn helper() -> PathBuf {
+    std::env::var_os("OMNIMARK_AUDIO_TEST_HELPER").map_or(HELPER.into(), PathBuf::from)
+}
+
 fn run(model: &Path, audio: &Path) -> (Result<Transcript, AudioError>, Vec<f32>) {
-    let helper = HelperTranscriber::new(HELPER.into(), model.into());
+    let helper = HelperTranscriber::new(helper(), model.into());
     let _alone = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
     let seen = Mutex::new(Vec::new());
     let result = helper.transcribe(audio, &CancelToken::new(), &|f| {
@@ -95,6 +100,25 @@ fn every_format_is_transcribed() {
                 Some("Artist Name Test String")
             );
             assert_eq!(transcript.album.as_deref(), Some("Album Name Test String"));
+        }
+    }
+}
+
+#[test]
+fn the_processor_takes_over_when_the_graphics_card_fails() {
+    let Some(model) = model() else { return };
+    let _alone = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
+    // Starts, but answers nothing that a helper would.
+    let broken = std::env::current_exe().unwrap();
+    for gpu in ["does-not-exist".into(), broken] {
+        let transcriber = HelperTranscriber::new(HELPER.into(), model.clone()).with_gpu(Some(gpu));
+        // It is tried, and reported, only once.
+        for reported in [true, false] {
+            let audio = fixture("markitdown/files/test.wav");
+            let result = transcriber.transcribe(&audio, &CancelToken::new(), &|_| {});
+            let transcript = result.unwrap();
+            assert_eq!(heard(&transcript), 5);
+            assert_eq!(transcript.gpu_failed, reported);
         }
     }
 }
@@ -215,7 +239,7 @@ fn cancel_stops_the_helper() {
     let helper = dir
         .path()
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(HELPER, &helper).unwrap();
+    std::fs::copy(self::helper(), &helper).unwrap();
     let audio = dir.path().join("long.wav");
     write_wav(&audio, &speech().repeat(10));
     let cancel = CancelToken::new();
@@ -239,7 +263,7 @@ fn the_helper_exits_when_the_app_is_gone() {
     let dir = tempfile::tempdir().unwrap();
     let audio = dir.path().join("long.wav");
     write_wav(&audio, &speech().repeat(10));
-    let mut child = Command::new(HELPER)
+    let mut child = Command::new(helper())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

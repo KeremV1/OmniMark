@@ -106,10 +106,14 @@ impl Look {
 }
 
 impl Engine {
-    pub fn load(model: &Path) -> Result<Self, AudioError> {
+    /// `gpu`: the graphics device to use, by its position; `None` for the processor.
+    pub fn load(model: &Path, gpu: Option<i32>) -> Result<Self, AudioError> {
         whisper_rs::install_logging_hooks();
         let mut params = WhisperContextParameters::default();
-        params.use_gpu(false);
+        params.use_gpu(gpu.is_some());
+        params.gpu_device(gpu.unwrap_or_default());
+        // Faster on a graphics card, slower on the processor.
+        params.flash_attn(gpu.is_some());
         let context = WhisperContext::new_with_params(model, params)
             .map_err(|e| AudioError::new(AudioErrorKind::Model, e.to_string()))?;
         let state = context

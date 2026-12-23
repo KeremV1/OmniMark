@@ -24,11 +24,13 @@ impl OcrCache {
 
     /// Key for decoded pixels (PDF image objects, rendered pages).
     pub fn pixel_key(image: &OcrImage) -> [u8; 32] {
-        let mut hasher = Sha256::new();
-        hasher.update(image.width().to_le_bytes());
-        hasher.update(image.height().to_le_bytes());
-        hasher.update(image.rgba());
-        hasher.finalize().into()
+        *image.key.get_or_init(|| {
+            let mut hasher = Sha256::new();
+            hasher.update(image.width().to_le_bytes());
+            hasher.update(image.height().to_le_bytes());
+            hasher.update(image.rgba());
+            hasher.finalize().into()
+        })
     }
 
     pub fn get(&self, key: &[u8; 32]) -> Option<Option<String>> {

@@ -6,6 +6,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// With this argument the helper only prints the name of the graphics card it would use, and fails
+/// without one.
+pub const GPU_ARG: &str = "--gpu";
+
 /// Raised on any incompatible change; both sides refuse a different version.
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -38,6 +42,8 @@ pub enum AudioErrorKind {
     Memory,
     /// The processor lacks instructions the engine was built for.
     Cpu,
+    /// The helper for graphics cards found none it can use.
+    Gpu,
     /// The helper is missing, crashed or answered nonsense.
     Helper,
 }

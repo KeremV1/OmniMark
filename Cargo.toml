@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "src-tauri"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.90"
 publish = false
@@ -47,7 +47,31 @@ lto = true
 codegen-units = 1
 strip = true
 
-# ocrs/rten are unusably slow without optimisation (ocrs README); applies to dev/test builds only.
+# ocrs/rten are slow when built for size: a scanned page takes twice as long (about 1 MB smaller).
+[profile.release.package.ocrs]
+opt-level = 3
+[profile.release.package.rten]
+opt-level = 3
+[profile.release.package.rten-base]
+opt-level = 3
+[profile.release.package.rten-gemm]
+opt-level = 3
+[profile.release.package.rten-imageproc]
+opt-level = 3
+[profile.release.package.rten-onnx]
+opt-level = 3
+[profile.release.package.rten-parallel]
+opt-level = 3
+[profile.release.package.rten-shape-inference]
+opt-level = 3
+[profile.release.package.rten-simd]
+opt-level = 3
+[profile.release.package.rten-tensor]
+opt-level = 3
+[profile.release.package.rten-vecmath]
+opt-level = 3
+
+# Without optimisation they are unusable (ocrs README), so also in dev and test builds.
 [profile.dev.package.ocrs]
 opt-level = 3
 [profile.dev.package.rten]

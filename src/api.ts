@@ -103,6 +103,15 @@ export interface AudioStatus {
   active: AudioModel | null;
 }
 
+/** The graphics card that can transcribe (`audio_gpu`). */
+export interface AudioGpu {
+  /** `null` when the driver does not answer. */
+  name: string | null;
+  enabled: boolean;
+  /** Not tried out on this system yet. */
+  experimental: boolean;
+}
+
 /** Why a model download failed. */
 export type DownloadFailure = 'network' | 'diskSpace' | 'other';
 
@@ -270,6 +279,15 @@ export function downloadAudioModel(model: AudioModel, onEvent: (e: DownloadEvent
 
 export function setAudioModel(model: AudioModel): Promise<AudioStatus> {
   return invoke('set_audio_model', { model });
+}
+
+/** `null` without a usable graphics card. The first call takes a moment: it asks the driver. */
+export function audioGpu(): Promise<AudioGpu | null> {
+  return invoke('audio_gpu');
+}
+
+export function setAudioGpu(enabled: boolean): Promise<void> {
+  return invoke('set_audio_gpu', { enabled });
 }
 
 /** Rejects with `busy` during a conversion and `downloadBusy` during a download. */

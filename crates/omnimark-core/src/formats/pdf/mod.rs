@@ -141,6 +141,19 @@ impl PdfConverter {
                 &mut result,
             )?;
             let read = round.pages.len();
+            if let Some(ocr) = &mut ocr {
+                let images: Vec<&OcrImage> = round
+                    .pages
+                    .iter()
+                    .flat_map(|page| page.images.iter().map(|(_, image)| image).chain(&page.scan))
+                    .collect();
+                let (done, total) = (pages.len(), round.page_count.max(1));
+                let progress = ctx.progress;
+                ocr.prepare(&images, ctx.cancel, &|n| {
+                    let part = n as f32 / images.len() as f32;
+                    progress((done as f32 + read as f32 * part) / total as f32);
+                });
+            }
             for raw in round.pages {
                 pages.push(finish_page(raw, ocr.as_mut(), ctx, &mut result)?);
                 if ocr.is_some() {

@@ -9,7 +9,10 @@ pub mod protocol;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use process::{locate_helper, HelperTranscriber, HELPER_ENV};
+pub use process::{
+    gpu_state, locate_gpu_helper, locate_helper, GpuState, HelperTranscriber, GPU_HELPER_ENV,
+    HELPER_ENV,
+};
 pub use protocol::{AudioErrorKind, Segment};
 
 use crate::cancel::CancelToken;
@@ -40,6 +43,8 @@ pub struct Transcript {
     pub segments: Vec<Segment>,
     /// Some audio could not be read, at the end or in the middle; `segments` cover the rest.
     pub truncated: bool,
+    /// There is a graphics card, but it failed on this file and the processor took over.
+    pub gpu_failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

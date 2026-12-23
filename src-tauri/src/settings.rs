@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use omnimark_core::audio::models::AudioModel;
 use omnimark_core::ocr::EngineConfig;
 use omnimark_core::zip_output::ZipOutput;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,12 +37,26 @@ pub struct OcrSettings {
 #[serde(rename_all = "camelCase", default)]
 pub struct AudioSettings {
     /// The model the user chose; another installed one is used when its file is missing.
-    #[serde(deserialize_with = "model_or_none")]
+    #[serde(deserialize_with = "value_or_none")]
     pub model: Option<AudioModel>,
+    /// Whether the graphics card may transcribe; `None` until the user changes it.
+    #[serde(deserialize_with = "value_or_none")]
+    pub gpu: Option<bool>,
+}
+
+/// Graphics cards are tried out only on Windows so far; elsewhere the user turns them on.
+pub const GPU_IS_EXPERIMENTAL: bool = !cfg!(windows);
+
+impl AudioSettings {
+    pub fn gpu_enabled(&self) -> bool {
+        self.gpu.unwrap_or(!GPU_IS_EXPERIMENTAL)
+    }
 }
 
 /// A value of the wrong type counts as "not chosen", so it does not reset the other settings.
-fn model_or_none<'de, D: Deserializer<'de>>(input: D) -> Result<Option<AudioModel>, D::Error> {
+fn value_or_none<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
     let value = serde_json::Value::deserialize(input)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
 }
@@ -428,6 +443,22 @@ mod tests {
         }
         let saved = std::fs::read_to_string(&path).unwrap();
         assert!(saved.contains(r#""model": "advanced""#));
+    }
+
+    #[test]
+    fn the_graphics_card_follows_the_system_until_the_user_decides() {
+        let load = |audio: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, format!(r#"{{"workers": 3, "audio": {audio}}}"#)).unwrap();
+            let settings = Settings::load(&path, dir.path());
+            assert_eq!(settings.workers, 3, "{audio}");
+            settings.audio.gpu_enabled()
+        };
+        assert_eq!(load("{}"), cfg!(windows));
+        assert_eq!(load(r#"{"gpu": "x"}"#), cfg!(windows));
+        assert!(load(r#"{"gpu": true}"#));
+        assert!(!load(r#"{"gpu": false}"#));
     }
 
     #[test]
