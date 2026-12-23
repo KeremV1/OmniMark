@@ -162,6 +162,8 @@ impl Source {
             error(kind, e)
         })?;
 
+        /// Characters kept of a title, artist or album.
+        const MAX_TAG: usize = 500;
         let (mut title, mut artist, mut album) = (None, None, None);
         if let Some(revision) = format.metadata().skip_to_latest() {
             for tag in &revision.media.tags {
@@ -173,7 +175,7 @@ impl Source {
                 };
                 let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
                 if slot.is_none() && !value.is_empty() {
-                    *slot = Some(value);
+                    *slot = Some(value.chars().take(MAX_TAG).collect());
                 }
             }
         }

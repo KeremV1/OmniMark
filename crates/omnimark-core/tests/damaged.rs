@@ -147,7 +147,6 @@ fn damaged_copies_of_every_test_file_end_with_a_result() {
             let worker = std::thread::spawn(move || {
                 let registry = default_registry(&RegistryConfig {
                     pdfium_library: pdfium(),
-                    ..RegistryConfig::default()
                 });
                 convert(&registry, &path);
                 let _ = done.send(());
