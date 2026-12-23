@@ -4,10 +4,11 @@ use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::protocol::{Reply, Request, PROTOCOL_VERSION};
+use super::protocol::{Reply, Request, GPU_ARG, PROTOCOL_VERSION};
 use super::{AudioError, AudioErrorKind, Transcriber, Transcript};
 use crate::cancel::CancelToken;
 
@@ -16,6 +17,13 @@ pub const HELPER_ENV: &str = "OMNIMARK_AUDIO_HELPER";
 /// Longest line the helper may send.
 const MAX_LINE: u64 = 1024 * 1024;
 const POLL: Duration = Duration::from_millis(100);
+/// The same for the helper that uses the graphics card.
+pub const GPU_HELPER_ENV: &str = "OMNIMARK_AUDIO_GPU_HELPER";
+/// A graphics driver can hang. Its first use prepares the card, which took 20 s here; after that
+/// there is a sign of life every few seconds.
+const GPU_SILENCE: Duration = Duration::from_secs(120);
+/// For the question whether there is a card.
+const GPU_ANSWER: Duration = Duration::from_secs(20);
 
 /// The bundled name first, then the name `cargo build` produces.
 fn helper_file_names() -> [String; 2] {
@@ -39,14 +47,90 @@ pub fn locate_helper(explicit: Option<OsString>, folder: &Path) -> PathBuf {
     bundled
 }
 
+/// The helper for graphics cards, if this package has one that can start here. Same rules as
+/// `locate_helper`.
+pub fn locate_gpu_helper(explicit: Option<OsString>, folder: &Path) -> Option<PathBuf> {
+    let name = format!("omnimark-transcriber-gpu{}", std::env::consts::EXE_SUFFIX);
+    let path = match explicit.filter(|value| !value.is_empty()) {
+        Some(path) => PathBuf::from(path),
+        None => folder.join(name),
+    };
+    (path.is_file() && has_graphics_library()).then_some(path)
+}
+
+/// Without this library, which comes with the graphics driver, Windows would show an error window
+/// when the helper starts.
+#[cfg(windows)]
+fn has_graphics_library() -> bool {
+    std::env::var_os("SystemRoot").is_some_and(|root| {
+        Path::new(&root)
+            .join("System32")
+            .join("vulkan-1.dll")
+            .is_file()
+    })
+}
+
+#[cfg(not(windows))]
+fn has_graphics_library() -> bool {
+    true
+}
+
+/// Name of the graphics card `helper` would use; `None` if there is none or it does not work.
+pub fn gpu_name(helper: &Path) -> Option<String> {
+    let mut command = quiet(helper);
+    command.arg(GPU_ARG).stdin(Stdio::null());
+    let mut running = Running(command.spawn().ok()?);
+    let lines = read_lines(running.0.stdout.take()?);
+    let name = lines.recv_timeout(GPU_ANSWER).ok()?.ok()?;
+    let name = name.trim();
+    // The name counts only if the helper also ends well.
+    (!name.is_empty() && running.0.wait().ok()?.success()).then(|| name.to_string())
+}
+
+/// No console window, no messages of the engine.
+fn quiet(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 pub struct HelperTranscriber {
     helper: PathBuf,
     model: PathBuf,
+    gpu_helper: Option<PathBuf>,
+    /// The graphics card did not work; the rest of the batch does not try it again.
+    gpu_failed: AtomicBool,
 }
 
 impl HelperTranscriber {
     pub fn new(helper: PathBuf, model: PathBuf) -> Self {
-        Self { helper, model }
+        Self {
+            helper,
+            model,
+            gpu_helper: None,
+            gpu_failed: AtomicBool::new(false),
+        }
+    }
+
+    /// Tries `helper` first, which uses the graphics card.
+    pub fn with_gpu(mut self, helper: Option<PathBuf>) -> Self {
+        self.gpu_helper = helper;
+        self
+    }
+}
+
+/// The file is to blame, not the graphics card: the processor would say the same.
+fn is_about_the_file(error: &AudioError) -> bool {
+    use AudioErrorKind::{Corrupt, Io, UnsupportedFormat};
+    match error {
+        AudioError::Cancelled => true,
+        AudioError::Engine { kind, .. } => matches!(kind, Corrupt | Io | UnsupportedFormat),
     }
 }
 
@@ -77,36 +161,46 @@ impl Transcriber for HelperTranscriber {
                 .map_err(|e| AudioError::new(AudioErrorKind::Io, e.to_string()))?,
             model: self.model.clone(),
         };
-        let mut line = serde_json::to_string(&request).map_err(|e| helper_error(e.to_string()))?;
-        line.push('\n');
-
-        let mut command = Command::new(&self.helper);
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+        if let Some(helper) = &self.gpu_helper {
+            if !self.gpu_failed.load(Ordering::Relaxed) {
+                match run(helper, &request, Some(GPU_SILENCE), cancel, progress) {
+                    Err(error) if !is_about_the_file(&error) => {
+                        self.gpu_failed.store(true, Ordering::Relaxed);
+                    }
+                    result => return result,
+                }
+            }
         }
-        let child = command
-            .spawn()
-            .map_err(|e| helper_error(format!("the audio helper did not start: {e}")))?;
-        let mut running = Running(child);
-        // Kept open until the end: the helper exits by itself when this pipe closes.
-        let mut stdin = running.0.stdin.take().expect("stdin is piped");
-        let stdout = running.0.stdout.take().expect("stdout is piped");
-        stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| stdin.flush())
-            .map_err(|e| helper_error(format!("the audio helper stopped: {e}")))?;
-        let result = collect(read_lines(stdout), cancel, progress);
-        drop(running);
-        drop(stdin);
-        result
+        run(&self.helper, &request, None, cancel, progress)
     }
+}
+
+/// One file with one helper. `silence`: how long it may say nothing before it counts as hanging.
+fn run(
+    helper: &Path,
+    request: &Request,
+    silence: Option<Duration>,
+    cancel: &CancelToken,
+    progress: &(dyn Fn(f32) + Sync),
+) -> Result<Transcript, AudioError> {
+    let mut line = serde_json::to_string(request).map_err(|e| helper_error(e.to_string()))?;
+    line.push('\n');
+    let child = quiet(helper)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| helper_error(format!("the audio helper did not start: {e}")))?;
+    let mut running = Running(child);
+    // Kept open until the end: the helper exits by itself when this pipe closes.
+    let mut stdin = running.0.stdin.take().expect("stdin is piped");
+    let stdout = running.0.stdout.take().expect("stdout is piped");
+    stdin
+        .write_all(line.as_bytes())
+        .and_then(|()| stdin.flush())
+        .map_err(|e| helper_error(format!("the audio helper stopped: {e}")))?;
+    let result = collect(read_lines(stdout), silence, cancel, progress);
+    drop(running);
+    drop(stdin);
+    result
 }
 
 /// The next line, or `None` at the end. A longer one than the helper ever sends is an error, so a
@@ -140,23 +234,31 @@ fn read_lines(stdout: impl Read + Send + 'static) -> Receiver<std::io::Result<St
 
 fn collect(
     lines: Receiver<std::io::Result<String>>,
+    silence: Option<Duration>,
     cancel: &CancelToken,
     progress: &(dyn Fn(f32) + Sync),
 ) -> Result<Transcript, AudioError> {
     let mut transcript = Transcript::default();
     let mut greeted = false;
+    let mut last_sign = Instant::now();
     loop {
         if cancel.is_cancelled() {
             return Err(AudioError::Cancelled);
         }
         let line = match lines.recv_timeout(POLL) {
             Ok(Ok(line)) => line,
-            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Timeout) => {
+                if silence.is_some_and(|limit| last_sign.elapsed() >= limit) {
+                    return Err(helper_error("the audio helper does not answer"));
+                }
+                continue;
+            }
             Ok(Err(e)) => return Err(helper_error(format!("the audio helper stopped: {e}"))),
             Err(RecvTimeoutError::Disconnected) => {
                 return Err(helper_error("the audio helper stopped unexpectedly"))
             }
         };
+        last_sign = Instant::now();
         let reply: Reply = serde_json::from_str(&line)
             .map_err(|_| helper_error("the audio helper sent an unreadable reply"))?;
         match reply {
@@ -201,6 +303,7 @@ mod tests {
         let seen = Mutex::new(Vec::new());
         let result = collect(
             read_lines(std::io::Cursor::new(text.to_string())),
+            None,
             &CancelToken::new(),
             &|f| seen.lock().unwrap().push(f),
         );
@@ -252,7 +355,7 @@ mod tests {
     #[test]
     fn an_endless_reply_is_an_error() {
         let endless = std::io::repeat(b'x');
-        let result = collect(read_lines(endless), &CancelToken::new(), &|_| {});
+        let result = collect(read_lines(endless), None, &CancelToken::new(), &|_| {});
         assert_eq!(kind(result), AudioErrorKind::Helper);
     }
 
@@ -261,7 +364,40 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel();
         let cancel = CancelToken::new();
         cancel.cancel();
-        assert_eq!(collect(rx, &cancel, &|_| {}), Err(AudioError::Cancelled));
+        assert_eq!(
+            collect(rx, None, &cancel, &|_| {}),
+            Err(AudioError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn a_hanging_helper_is_an_error_only_with_a_limit() {
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let limit = Some(Duration::from_millis(1));
+        let result = collect(rx, limit, &CancelToken::new(), &|_| {});
+        assert_eq!(kind(result), AudioErrorKind::Helper);
+    }
+
+    #[test]
+    fn only_problems_with_the_file_are_final_on_the_graphics_card() {
+        use AudioErrorKind::*;
+        let is_final = |kind| is_about_the_file(&AudioError::new(kind, "x"));
+        assert!([UnsupportedFormat, Corrupt, Io].into_iter().all(is_final));
+        assert!(![Model, Memory, Cpu, Gpu, Helper].into_iter().any(is_final));
+        assert!(is_about_the_file(&AudioError::Cancelled));
+    }
+
+    #[test]
+    fn the_graphics_helper_must_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(locate_gpu_helper(None, dir.path()), None);
+        assert_eq!(locate_gpu_helper(Some("missing".into()), dir.path()), None);
+        assert_eq!(gpu_name(Path::new("does-not-exist")), None);
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let bundled = dir.path().join(format!("omnimark-transcriber-gpu{suffix}"));
+        std::fs::write(&bundled, "").unwrap();
+        let expected = has_graphics_library().then_some(bundled);
+        assert_eq!(locate_gpu_helper(None, dir.path()), expected);
     }
 
     #[test]

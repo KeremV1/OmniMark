@@ -7,6 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# The separate program for graphics cards: `vulkan` on Windows and Linux, `metal` on Apple silicon.
+gpu = ["whisper-rs/raw-api"]
+vulkan = ["gpu", "whisper-rs/vulkan"]
+metal = ["gpu", "whisper-rs/metal"]
+
 [dependencies]
 omnimark-core = { path = "../omnimark-core" }
 serde_json.workspace = true

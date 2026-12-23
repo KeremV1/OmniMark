@@ -9,7 +9,9 @@ pub mod protocol;
 use std::path::Path;
 use std::sync::Arc;
 
-pub use process::{locate_helper, HelperTranscriber, HELPER_ENV};
+pub use process::{
+    gpu_name, locate_gpu_helper, locate_helper, HelperTranscriber, GPU_HELPER_ENV, HELPER_ENV,
+};
 pub use protocol::{AudioErrorKind, Segment};
 
 use crate::cancel::CancelToken;

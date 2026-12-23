@@ -72,7 +72,8 @@ fn convert_error(error: AudioError) -> ConvertError {
         AudioErrorKind::Model => ConvertError::ModelUnusable(message),
         AudioErrorKind::Memory => ConvertError::OutOfMemory,
         AudioErrorKind::Cpu => ConvertError::UnsupportedCpu,
-        AudioErrorKind::Helper => ConvertError::EngineFailed(message),
+        // `Gpu` does not get here: the processor takes over.
+        AudioErrorKind::Helper | AudioErrorKind::Gpu => ConvertError::EngineFailed(message),
     }
 }
 
@@ -435,6 +436,7 @@ mod tests {
             (AudioErrorKind::Memory, ErrorKind::OutOfMemory),
             (AudioErrorKind::Cpu, ErrorKind::UnsupportedCpu),
             (AudioErrorKind::Helper, ErrorKind::EngineFailed),
+            (AudioErrorKind::Gpu, ErrorKind::EngineFailed),
         ] {
             let fake = Fake(Err(AudioError::new(kind, "x")));
             let error = convert(path.clone(), Some(fake), 1_000).unwrap_err();
