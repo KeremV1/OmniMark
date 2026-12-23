@@ -31,6 +31,25 @@ until it is there**: `npm run tauri dev`, `npm run tauri build`, `cargo test --w
 `cargo clippy --workspace`. Run the script again after a change in `crates/omnimark-audio`
 or `crates/omnimark-core/src/audio`.
 
+A second program does the same on graphics cards. It is optional: without it the app uses the processor.
+To build it, unpack the pinned Vulkan SDK (Windows and Linux; macOS uses Metal and needs nothing) and pass
+the extra configuration when you build an installer:
+
+```
+# Windows. The short folder avoids the 260-character path limit.
+powershell -ExecutionPolicy Bypass -File scripts/fetch-vulkan-sdk.ps1 C:\vulkan-sdk
+$env:VULKAN_SDK = 'C:\vulkan-sdk'
+powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1 -Gpu -TargetDir C:\omnimark-gpu
+# Linux
+bash scripts/fetch-vulkan-sdk.sh ~/vulkan-sdk
+VULKAN_SDK=~/vulkan-sdk/x86_64 bash scripts/build-audio-helper.sh --gpu
+
+npm run tauri build -- --config src-tauri/tauri.gpu.conf.json
+```
+
+In development, set `OMNIMARK_AUDIO_GPU_HELPER` to the full path of the program. To run the tests of the speech
+engine with it, set `OMNIMARK_AUDIO_TEST_HELPER` instead.
+
 - After a change in `.cargo/config.toml` or `crates/omnimark-audio/cmake`, delete `target/helper` and
   run `cargo clean -p whisper-rs-sys` first. Cargo does not notice these changes by itself.
 - On Windows, keep the path of your checkout short. In a deep folder the whisper.cpp build can hit the

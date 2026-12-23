@@ -54,6 +54,7 @@ jobs:
           - name: Windows x64
             os: windows-latest
             pdfium: win-x64
+            gpu: true
             args: --bundles nsis
           - name: macOS arm64
             os: macos-latest
@@ -70,6 +71,7 @@ jobs:
           - name: Linux x64
             os: ubuntu-22.04
             pdfium: linux-x64
+            gpu: true
             args: --bundles appimage,deb
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -105,10 +107,26 @@ jobs:
         shell: pwsh
         env:
           LIBCLANG_PATH: C:\Program Files\LLVM\bin
-        run: powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell -ExecutionPolicy Bypass -File scripts/fetch-vulkan-sdk.ps1 C:\vulkan-sdk
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:VULKAN_SDK = 'C:\vulkan-sdk'
+          powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1 -Gpu -TargetDir C:\omnimark-gpu
+          exit $LASTEXITCODE
       - name: Build the speech engine (macOS/Linux)
         if: runner.os != 'Windows'
-        run: bash scripts/build-audio-helper.sh ${{ matrix.target }}
+        run: |
+          bash scripts/build-audio-helper.sh ${{ matrix.target }}
+          if [ "${{ matrix.gpu }}" = true ]; then
+            if [ "$RUNNER_OS" = Linux ]; then
+              sudo apt-get install -y libvulkan1
+              bash scripts/fetch-vulkan-sdk.sh "$RUNNER_TEMP/vulkan-sdk"
+              export VULKAN_SDK="$RUNNER_TEMP/vulkan-sdk/x86_64"
+            fi
+            bash scripts/build-audio-helper.sh --gpu ${{ matrix.target }}
+          fi
       - run: npm ci
       - uses: tauri-apps/tauri-action@v0
         env:
@@ -132,10 +150,10 @@ jobs:
           # The beta status is in the release name instead.
           prerelease: false
           includeUpdaterJson: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ matrix.gpu && '--config src-tauri/tauri.gpu.conf.json' || '' }}
       - name: Check the package
         shell: bash
-        run: bash scripts/check-bundle.sh ${{ matrix.target }}
+        run: bash scripts/check-bundle.sh ${{ matrix.gpu && '--gpu' || '' }} ${{ matrix.target }}
 
   verify:
     # latest.json is merged by every platform job; check that no platform was lost to a race.
