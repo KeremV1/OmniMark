@@ -470,40 +470,50 @@ mod tests {
         }
     }
 
-    /// Serves `bodies` to consecutive connections over plain HTTP.
-    fn serve(bodies: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<()>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        let handle = std::thread::spawn(move || {
-            for body in bodies {
-                let (mut stream, _) = listener.accept().unwrap();
-                let mut request = Vec::new();
-                let mut byte = [0u8; 1];
-                while !request.ends_with(b"\r\n\r\n") {
-                    if stream.read(&mut byte).unwrap() == 0 {
-                        break;
-                    }
-                    request.push(byte[0]);
+    /// The longest a test server waits for its client: a mistake must fail a test, not hang it.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    fn accept(listener: &std::net::TcpListener) -> std::net::TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let started = Instant::now();
+        let stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    assert!(started.elapsed() < PATIENCE, "no client connected");
+                    std::thread::sleep(Duration::from_millis(5));
                 }
-                write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                )
-                .unwrap();
-                stream.write_all(&body).unwrap();
+                Err(e) => panic!("{e}"),
             }
-        });
-        (format!("http://{address}"), handle)
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(PATIENCE)).unwrap();
+        stream.set_write_timeout(Some(PATIENCE)).unwrap();
+        stream
     }
 
-    /// Serves a 200 response whose body is cut short or never arrives.
-    fn serve_raw(responses: Vec<Vec<u8>>, stall: bool) -> (String, std::thread::JoinHandle<()>) {
+    /// Serves `bodies` to consecutive connections over plain HTTP.
+    fn serve(bodies: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<()>) {
+        let response = |body: Vec<u8>| {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            [head.into_bytes(), body].concat()
+        };
+        serve_raw(bodies.into_iter().map(response).collect(), || {})
+    }
+
+    /// Sends each response as it is to one connection, then calls `sent` and closes it.
+    fn serve_raw(
+        responses: Vec<Vec<u8>>,
+        mut sent: impl FnMut() + Send + 'static,
+    ) -> (String, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
             for response in responses {
-                let (mut stream, _) = listener.accept().unwrap();
+                let mut stream = accept(&listener);
                 let mut request = Vec::new();
                 let mut byte = [0u8; 1];
                 while !request.ends_with(b"\r\n\r\n") {
@@ -513,12 +523,47 @@ mod tests {
                     request.push(byte[0]);
                 }
                 stream.write_all(&response).unwrap();
-                if stall {
-                    std::thread::sleep(Duration::from_secs(4));
-                }
+                sent();
             }
         });
         (format!("http://{address}"), handle)
+    }
+
+    /// For `serve_raw`: keeps the connection open without sending anything until the returned
+    /// sender is dropped.
+    fn stay_silent() -> (std::sync::mpsc::Sender<()>, impl FnMut() + Send + 'static) {
+        let (client_done, done) = std::sync::mpsc::channel();
+        let wait = move || {
+            let _ = done.recv_timeout(PATIENCE);
+        };
+        (client_done, wait)
+    }
+
+    /// Downloads from a server that sends `response` and then goes silent; the cancel comes while
+    /// the client waits. Returns the folder and the time from the cancel to the end.
+    fn cancel_while_waiting(response: &[u8]) -> (tempfile::TempDir, Duration) {
+        let cancel = CancelToken::new();
+        let user = cancel.clone();
+        let (tx, cancelled_at) = std::sync::mpsc::channel();
+        let (client_done, mut wait) = stay_silent();
+        // Cancelling from the server makes sure that the client has connected before.
+        let (base, server) = serve_raw(vec![response.to_vec()], move || {
+            std::thread::sleep(Duration::from_millis(200));
+            tx.send(Instant::now()).unwrap();
+            user.cancel();
+            wait();
+        });
+        let files = [model("c.bin", leak(format!("{base}/c.bin")), &[7u8; 100])];
+        let dir = tempfile::tempdir().unwrap();
+        let result = fetch(dir.path(), &files, &cancel, &|_| {});
+        let ended = Instant::now();
+        drop(client_done);
+        assert!(
+            matches!(result, Err(DownloadError::Cancelled)),
+            "{result:?}"
+        );
+        server.join().unwrap();
+        (dir, ended - cancelled_at.recv().unwrap())
     }
 
     fn part_files(dir: &Path) -> Vec<String> {
@@ -629,7 +674,8 @@ mod tests {
     fn stalled_download_times_out_and_leaves_no_part_file() {
         let head =
             b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc".to_vec();
-        let (base, server) = serve_raw(vec![head], true);
+        let (client_done, wait) = stay_silent();
+        let (base, server) = serve_raw(vec![head], wait);
         let data = vec![7u8; 100];
         let files = [model("s.onnx", leak(format!("{base}/s.onnx")), &data)];
         let dir = tempfile::tempdir().unwrap();
@@ -638,13 +684,13 @@ mod tests {
             recv_response: Duration::from_secs(1),
             stall: Duration::from_secs(1),
         };
-        let started = Instant::now();
+        // The server closes the connection only after this, so nothing else can end the download.
         let result = fetch_with(dir.path(), &files, &CancelToken::new(), &|_| {}, timeouts);
+        drop(client_done);
         assert!(
-            matches!(result, Err(DownloadError::Network(_))),
+            matches!(&result, Err(DownloadError::Network(e)) if e.contains("stopped sending")),
             "{result:?}"
         );
-        assert!(started.elapsed() < Duration::from_secs(4));
         assert!(part_files(dir.path()).is_empty());
         server.join().unwrap();
     }
@@ -654,7 +700,7 @@ mod tests {
         let data = vec![5u8; 100];
         let head = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
             .to_vec();
-        let (base, server) = serve_raw(vec![head], false);
+        let (base, server) = serve_raw(vec![head], || {});
         let files = [model("t.onnx", leak(format!("{base}/t.onnx")), &data)];
         let dir = tempfile::tempdir().unwrap();
         let result = fetch(dir.path(), &files, &CancelToken::new(), &|_| {});
@@ -678,7 +724,7 @@ mod tests {
         first.extend_from_slice(&a);
         let second =
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec();
-        let (base, server) = serve_raw(vec![first, second], false);
+        let (base, server) = serve_raw(vec![first, second], || {});
         let b = vec![2u8; 20];
         let files = [
             model("a.onnx", leak(format!("{base}/a.onnx")), &a),
@@ -720,53 +766,18 @@ mod tests {
 
     #[test]
     fn cancel_stops_a_silent_download_at_once() {
-        let head =
-            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc".to_vec();
-        let (base, server) = serve_raw(vec![head], true);
-        let data = vec![7u8; 100];
-        let files = [model("c.bin", leak(format!("{base}/c.bin")), &data)];
-        let dir = tempfile::tempdir().unwrap();
-        let cancel = CancelToken::new();
-        let remote = cancel.clone();
-        let started = Instant::now();
-        // The first bytes arrive, then the server goes silent; the cancel comes while waiting.
-        let user = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
-            remote.cancel();
-        });
-        let result = fetch(dir.path(), &files, &cancel, &|_| {});
-        user.join().unwrap();
-        assert!(
-            matches!(result, Err(DownloadError::Cancelled)),
-            "{result:?}"
+        let (dir, waited) = cancel_while_waiting(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nabc",
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(part_files(dir.path()).is_empty());
-        server.join().unwrap();
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]
     fn cancel_stops_a_download_the_server_has_not_answered_yet() {
-        let (base, server) = serve_raw(vec![Vec::new()], true);
-        let data = vec![7u8; 100];
-        let files = [model("c.bin", leak(format!("{base}/c.bin")), &data)];
-        let dir = tempfile::tempdir().unwrap();
-        let cancel = CancelToken::new();
-        let remote = cancel.clone();
-        let started = Instant::now();
-        let user = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
-            remote.cancel();
-        });
-        let result = fetch(dir.path(), &files, &cancel, &|_| {});
-        user.join().unwrap();
-        assert!(
-            matches!(result, Err(DownloadError::Cancelled)),
-            "{result:?}"
-        );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let (dir, waited) = cancel_while_waiting(b"");
+        assert!(waited < Duration::from_secs(2), "{waited:?}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-        server.join().unwrap();
     }
 
     /// Creates `name` in `dir`, last written `age` seconds ago.
@@ -891,14 +902,14 @@ mod tests {
         struct Late;
         impl Read for Late {
             fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-                std::thread::sleep(Duration::from_millis(800));
+                std::thread::sleep(Duration::from_millis(2500));
                 out[0] = 1;
                 Ok(1)
             }
         }
-        let mut reader = WatchedReader::new(|| Ok(Late), Duration::from_millis(500));
+        let mut reader = WatchedReader::new(|| Ok(Late), Duration::from_secs(2));
         // The computer sleeps: the clock goes on, but nobody could have received anything.
-        std::thread::sleep(Duration::from_millis(600));
+        std::thread::sleep(Duration::from_millis(2100));
         let mut byte = [0u8; 1];
         reader.read_exact(&mut byte).unwrap();
     }
@@ -924,7 +935,7 @@ mod tests {
         struct Slow(u8);
         impl Read for Slow {
             fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-                std::thread::sleep(Duration::from_millis(150));
+                std::thread::sleep(Duration::from_millis(500));
                 if self.0 == 0 {
                     return Ok(0);
                 }
@@ -933,7 +944,7 @@ mod tests {
                 Ok(1)
             }
         }
-        let mut reader = WatchedReader::new(|| Ok(Slow(5)), Duration::from_millis(400));
+        let mut reader = WatchedReader::new(|| Ok(Slow(5)), Duration::from_secs(2));
         let mut all = Vec::new();
         // `read_to_end` retries on `Interrupted`, like `install`.
         reader.read_to_end(&mut all).unwrap();
