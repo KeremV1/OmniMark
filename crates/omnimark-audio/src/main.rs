@@ -12,7 +12,7 @@ use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 use chunk::{samples_to_ms, Chunk, Chunker};
-use decode::{Block, Source};
+use decode::Source;
 use engine::Engine;
 use omnimark_core::audio::protocol::{Reply, Request, PROTOCOL_VERSION};
 use omnimark_core::audio::{AudioError, AudioErrorKind, Segment};
@@ -83,41 +83,31 @@ fn run(request: &Request) -> Result<(), AudioError> {
     let mut resampler: Option<(u32, Resampler)> = None;
     let (mut mono, mut converted) = (Vec::new(), Vec::new());
     let mut samples = 0u64;
-    let mut broken = None;
     loop {
-        match source.next(&mut mono) {
-            Block::Samples { rate } => {
-                if resampler.as_ref().is_some_and(|(r, _)| *r != rate) {
-                    broken = Some("the sample rate changes inside the file".to_string());
-                    break;
-                }
-                let (_, r) = resampler.get_or_insert_with(|| (rate, Resampler::new(rate)));
-                converted.clear();
-                r.push(&mono, &mut converted);
-                samples += converted.len() as u64;
-                for chunk in chunker.push(&converted) {
-                    process(&mut engine, chunk, total_ms)?;
-                }
-            }
-            Block::End => break,
-            Block::Broken(message) => {
-                broken = Some(message);
-                break;
-            }
-        }
-    }
-    if let Some((_, r)) = resampler.as_mut() {
+        let rate = source.next(&mut mono)?;
         converted.clear();
-        r.finish(&mut converted);
+        // The rate can change between the streams of a chained file.
+        if let Some((_, mut old)) = resampler.take_if(|(r, _)| Some(*r) != rate) {
+            old.finish(&mut converted);
+        }
+        if let Some(rate) = rate {
+            let (_, r) = resampler.get_or_insert_with(|| (rate, Resampler::new(rate)));
+            r.push(&mono, &mut converted);
+        }
         samples += converted.len() as u64;
         for chunk in chunker.push(&converted) {
             process(&mut engine, chunk, total_ms)?;
+        }
+        if rate.is_none() {
+            break;
         }
     }
     if samples == 0 {
         return Err(AudioError::new(
             AudioErrorKind::Corrupt,
-            broken.unwrap_or_else(|| "the file contains no audio".into()),
+            source
+                .damage
+                .unwrap_or_else(|| "the file contains no audio".into()),
         ));
     }
     if let Some(chunk) = chunker.finish() {
@@ -125,7 +115,7 @@ fn run(request: &Request) -> Result<(), AudioError> {
     }
     send(&Reply::Done {
         duration_ms: samples_to_ms(samples),
-        truncated: broken.is_some(),
+        truncated: source.damage.is_some(),
     });
     Ok(())
 }
@@ -146,7 +136,7 @@ fn process(engine: &mut Engine, chunk: Chunk, total_ms: Option<u64>) -> Result<(
     };
     if !level::is_silent(&samples) {
         level::raise_quiet(&mut samples);
-        for segment in engine.transcribe(samples, report)? {
+        for segment in engine.transcribe(&samples, report)? {
             send(&Reply::Segment(Segment {
                 start_ms: start_ms + segment.start_ms,
                 end_ms: start_ms + segment.end_ms,

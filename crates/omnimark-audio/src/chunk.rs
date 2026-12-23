@@ -7,7 +7,7 @@ const SECOND: usize = RATE as usize;
 pub const MAX_CHUNK: usize = 120 * SECOND;
 /// The cut is searched in this last part of a full piece.
 const SEARCH: usize = 60 * SECOND;
-const WINDOW: usize = SECOND / 2;
+pub const WINDOW: usize = SECOND / 2;
 const HOP: usize = SECOND / 10;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,7 +52,10 @@ impl Chunker {
 }
 
 /// Middle of the quietest half second.
-fn quietest(samples: &[f32]) -> usize {
+pub fn quietest(samples: &[f32]) -> usize {
+    if samples.len() < WINDOW {
+        return samples.len() / 2;
+    }
     let energy =
         |start: usize| -> f32 { samples[start..start + WINDOW].iter().map(|s| s * s).sum() };
     let start = (0..=samples.len() - WINDOW)

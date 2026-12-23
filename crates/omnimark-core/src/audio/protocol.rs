@@ -61,6 +61,7 @@ pub enum Reply {
     Segment(Segment),
     Done {
         duration_ms: u64,
+        /// Some audio could not be read, at the end or in the middle.
         truncated: bool,
     },
     Error {

@@ -20,7 +20,7 @@ pub struct Transcript {
     pub album: Option<String>,
     pub duration_ms: u64,
     pub segments: Vec<Segment>,
-    /// The file ended in unreadable data; `segments` cover the part before it.
+    /// Some audio could not be read, at the end or in the middle; `segments` cover the rest.
     pub truncated: bool,
 }
 
