@@ -11,6 +11,11 @@ pub enum ErrorKind {
     Cancelled,
     Io,
     MissingComponent,
+    ModelRequired,
+    ModelUnusable,
+    OutOfMemory,
+    UnsupportedCpu,
+    EngineFailed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +34,16 @@ pub enum ConvertError {
     Io(#[from] std::io::Error),
     #[error("missing component: {0}")]
     MissingComponent(String),
+    #[error("a speech model must be downloaded first")]
+    ModelRequired,
+    #[error("the speech model could not be loaded: {0}")]
+    ModelUnusable(String),
+    #[error("not enough memory for the speech model")]
+    OutOfMemory,
+    #[error("this processor cannot run the speech engine")]
+    UnsupportedCpu,
+    #[error("the speech engine failed: {0}")]
+    EngineFailed(String),
 }
 
 impl ConvertError {
@@ -41,6 +56,11 @@ impl ConvertError {
             Self::Cancelled => ErrorKind::Cancelled,
             Self::Io(_) => ErrorKind::Io,
             Self::MissingComponent(_) => ErrorKind::MissingComponent,
+            Self::ModelRequired => ErrorKind::ModelRequired,
+            Self::ModelUnusable(_) => ErrorKind::ModelUnusable,
+            Self::OutOfMemory => ErrorKind::OutOfMemory,
+            Self::UnsupportedCpu => ErrorKind::UnsupportedCpu,
+            Self::EngineFailed(_) => ErrorKind::EngineFailed,
         }
     }
 

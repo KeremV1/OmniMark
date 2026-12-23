@@ -1,6 +1,8 @@
 //! Speech in audio files: the transcriber interface and the helper-process protocol. The engine
 //! itself lives in the separate `omnimark-audio` program, so its memory goes away with it.
 
+#[cfg(feature = "audio")]
+pub mod models;
 pub mod process;
 pub mod protocol;
 

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::audio::AudioOptions;
 use crate::ocr::{OcrEngine, OcrLanguage};
 
 /// Files larger than this are rejected with `ConvertError::TooLarge`.
@@ -42,6 +43,8 @@ pub struct ConvertOptions {
     /// OCR engine for this batch; `None` = OCR off (output identical to M1).
     pub ocr: Option<Arc<dyn OcrEngine>>,
     pub ocr_language: OcrLanguage,
+    /// `None` = no speech model; audio files fail with `ModelRequired`.
+    pub audio: Option<AudioOptions>,
 }
 
 impl Default for ConvertOptions {
@@ -51,6 +54,7 @@ impl Default for ConvertOptions {
             max_file_size: DEFAULT_MAX_FILE_SIZE,
             ocr: None,
             ocr_language: OcrLanguage::Auto,
+            audio: None,
         }
     }
 }
@@ -62,6 +66,7 @@ impl std::fmt::Debug for ConvertOptions {
             .field("max_file_size", &self.max_file_size)
             .field("ocr", &self.ocr.as_ref().map(|engine| engine.name()))
             .field("ocr_language", &self.ocr_language)
+            .field("audio", &self.audio.is_some())
             .finish()
     }
 }

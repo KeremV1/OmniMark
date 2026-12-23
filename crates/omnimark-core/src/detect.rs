@@ -88,7 +88,8 @@ pub fn guesses(path: &Path, bytes: &[u8]) -> Vec<FileInfo> {
     let Some(content) = sniff(bytes) else {
         return vec![base];
     };
-    if base.extension.is_none() {
+    // Opus in an `.ogg` file has no decoder here, so the extension must not claim it.
+    if base.extension.is_none() || content.mime.as_deref() == Some("audio/opus") {
         return vec![content];
     }
     let content_is_text = content.mime.as_deref() == Some("text/plain");
