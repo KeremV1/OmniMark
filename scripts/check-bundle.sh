@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Checks a finished bundle: the speech engine is inside, signed on macOS, and starts from there.
+# Checks a finished bundle: the license files and the speech engine are inside, the engine is signed on
+# macOS, and it starts from there.
 # Usage: check-bundle.sh [rust target]   (the same --target as the build, if any)
 # Meant for CI: on Windows it really installs the app, into C:\omnimark-check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BUNDLE="target/${1:+$1/}release/bundle"
+# The licenses of the bundled software ask for their text in every copy. $1: folder in the package.
+check_notices() {
+  for file in LICENSE THIRD-PARTY-NOTICES.md; do
+    cmp "$file" "$1/$file" || { echo "$1/$file is missing or differs" >&2; exit 1; }
+  done
+}
 case "$(uname -s)" in
   Darwin)
     app="$BUNDLE/macos/OmniMark.app"
@@ -41,15 +48,18 @@ case "$(uname -s)" in
       *NEWLAPACK*) echo "the speech engine would crash on macOS before 13.3" >&2; exit 1 ;;
     esac
     "$helper" --version
+    check_notices "$app/Contents/Resources"
     ;;
   Linux)
     dir=$(mktemp -d)
     dpkg-deb -x "$BUNDLE"/deb/*.deb "$dir"
     "$dir/usr/bin/omnimark-transcriber" --version
+    check_notices "$dir/usr/lib/OmniMark"
     appimage=$(ls "$PWD/$BUNDLE"/appimage/*.AppImage)
     # Unpacks into squashfs-root in the current folder; running it directly would need FUSE.
     (cd "$dir" && "$appimage" --appimage-extract >/dev/null)
     "$dir/squashfs-root/usr/bin/omnimark-transcriber" --version
+    check_notices "$dir/squashfs-root/usr/lib/OmniMark"
     ;;
   *)
     setup=$(ls "$BUNDLE"/nsis/*-setup.exe)
@@ -59,6 +69,7 @@ case "$(uname -s)" in
     MSYS_NO_PATHCONV=1 "$setup" /S '/D=C:\omnimark-check'
     helper=/c/omnimark-check/omnimark-transcriber.exe
     "$helper" --version
+    check_notices /c/omnimark-check
     # Users may not have the Visual C++ runtime.
     vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
     dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | tail -n 1)

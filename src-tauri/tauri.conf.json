@@ -44,6 +44,10 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "externalBin": ["binaries/omnimark-transcriber"],
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
