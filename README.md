@@ -156,7 +156,7 @@ npm test                          # UI tests
 | 0.5 | Performance: speed and memory use | Planned |
 | 1.0 | Signed installers for Windows and macOS | Planned |
 
-Urgent fixes are released in between as small versions such as 0.3.1.
+Urgent fixes are released in between as small versions such as 0.4.1.
 
 ## Acknowledgements
 
