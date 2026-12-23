@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AudioStatus } from '../api';
 import type { AudioError, AudioState } from '../audio';
 import { LANGS, loadLang, t } from '../i18n';
-import { audioErrorText, choiceView, modelRows } from './audiomodel';
+import { audioErrorText, choiceView, modelRows, updatingText } from './audiomodel';
 
 const none: AudioStatus = {
   models: [
@@ -12,7 +12,7 @@ const none: AudioStatus = {
   active: null,
 };
 const both: AudioStatus = { models: none.models.map((m) => ({ ...m, installed: true })), active: 'standard' };
-const state = (change: Partial<AudioState> = {}): AudioState => ({ status: none, download: null, error: null, converting: false, ...change });
+const state = (change: Partial<AudioState> = {}): AudioState => ({ status: none, download: null, error: null, converting: false, updating: null, ...change });
 const failure = (kind: AudioError['kind'], message = 'raw', neededBytes?: number): AudioError => ({ kind, message, model: 'advanced', neededBytes });
 
 beforeEach(async () => void (await loadLang('en')));
@@ -76,6 +76,13 @@ describe('model rows', () => {
     ]);
     expect(modelRows(state({ status: both }), true).every((r) => !r.canDelete)).toBe(true);
     expect(modelRows(state(), true).every((r) => !r.canDownload)).toBe(true);
+  });
+
+  it('blocks downloads while an update is being installed and says why', () => {
+    expect(modelRows(state({ updating: '0.3.0' })).every((r) => !r.canDownload)).toBe(true);
+    expect(choiceView(state({ updating: '0.3.0' }))).toEqual({ mode: 'choice', canDownload: false });
+    expect(updatingText(state({ updating: '0.3.0' }))).toBe('Update available (v0.3.0) · Installing…');
+    expect(updatingText(state())).toBeNull();
   });
 });
 

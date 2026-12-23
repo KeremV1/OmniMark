@@ -30,6 +30,8 @@ export interface AudioState {
   error: AudioError | null;
   /** A conversion runs, so models cannot be deleted. */
   converting: boolean;
+  /** Version of the update being installed. It ends in a restart, so no download may start. */
+  updating: string | null;
 }
 
 export type AudioListener = (state: AudioState) => void;
@@ -39,17 +41,18 @@ export interface AudioStore {
   /** `showsErrors`: this subscriber displays `state.error` while it is subscribed. */
   subscribe(listener: AudioListener, options?: { showsErrors?: boolean }): () => void;
   refresh(): Promise<void>;
-  /** Does nothing while another speech model is downloading. */
+  /** Does nothing while another speech model is downloading or an update is being installed. */
   download(model: AudioModel): Promise<void>;
   stop(): Promise<void>;
   select(model: AudioModel): Promise<void>;
   remove(model: AudioModel): Promise<void>;
   clearError(): void;
   setConverting(converting: boolean): void;
+  setUpdating(version: string | null): void;
 }
 
 export function initialAudioState(): AudioState {
-  return { status: null, download: null, error: null, converting: false };
+  return { status: null, download: null, error: null, converting: false, updating: null };
 }
 
 export function percentOf(downloaded: number, total: number): number {
@@ -133,7 +136,7 @@ export function createAudioStore(api: AudioApi, onUnseenError: (error: AudioErro
     },
     refresh,
     async download(model) {
-      if (state.download) return;
+      if (state.download || state.updating !== null) return;
       const id = ++downloads;
       set({ download: { model, percent: 0 }, error: null });
       try {
@@ -181,6 +184,9 @@ export function createAudioStore(api: AudioApi, onUnseenError: (error: AudioErro
     },
     setConverting(converting) {
       if (state.converting !== converting) set({ converting });
+    },
+    setUpdating(updating) {
+      if (state.updating !== updating) set({ updating });
     },
   };
 }

@@ -41,10 +41,15 @@ export function modelRows(state: AudioState, otherDownload = false): ModelRow[] 
       installed,
       active,
       percent: state.download?.model === model ? state.download.percent : null,
-      canDownload: info !== undefined && !installed && idle,
+      canDownload: info !== undefined && !installed && idle && state.updating === null,
       canDelete: installed && idle && !state.converting,
     };
   });
+}
+
+/** Why nothing can be downloaded while an update is being installed; `null` when none is. */
+export function updatingText(state: AudioState): string | null {
+  return state.updating === null ? null : `${t('update.available', { version: state.updating })} · ${t('update.installing')}`;
 }
 
 export function audioErrorText(error: AudioError): string {
@@ -66,7 +71,7 @@ export interface ChoiceView {
 export function choiceView(state: AudioState): ChoiceView {
   if (state.download) return { mode: 'downloading', canDownload: false };
   if (state.status?.active) return { mode: 'finished', canDownload: false };
-  return { mode: 'choice', canDownload: state.status !== null };
+  return { mode: 'choice', canDownload: state.status !== null && state.updating === null };
 }
 
 /** Lets the user pick and download a speech model. Closing it does not stop the download. */
@@ -102,6 +107,7 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
   const progress = h('progress', { max: 100, value: 0, 'aria-labelledby': 'choice-progress' }) as HTMLProgressElement;
   const progressBox = h('div', { class: 'model-progress', hidden: true }, progressText, percentText, progress);
   const errorLine = h('p', { class: 'dialog-error', role: 'alert', hidden: true });
+  const note = h('p', { class: 'dialog-note', role: 'status' });
 
   const close = h('button', { class: 'btn', type: 'button' });
   // Away from the place of Download, so a double-click there does not stop what it started.
@@ -112,7 +118,7 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
     'form',
     { method: 'dialog' },
     h('h2', { class: 'dialog-title', id: 'audio-choice-title' }, t('audio.chooseTitle')),
-    h('p', { class: 'dialog-note' }, t('audio.once')),
+    note,
     optionList,
     progressBox,
     errorLine,
@@ -130,6 +136,7 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
       setText(option.size, rows[i]!.size);
     });
     optionList.classList.toggle('is-busy', downloading);
+    setText(note, updatingText(state) ?? t('audio.once'));
     progressBox.hidden = !downloading;
     if (state.download) {
       progress.value = state.download.percent;

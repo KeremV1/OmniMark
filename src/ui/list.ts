@@ -330,9 +330,10 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
       close();
       return;
     }
-    const queue = view()?.queue;
+    const current = view();
+    const queue = current?.queue;
     showFile.disabled = false;
-    retry.disabled = !queue || queue.running || startablePaths(queue, [it.path]).length === 0;
+    retry.disabled = !queue || queue.running || current.audio.updating !== null || startablePaths(queue, [it.path]).length === 0;
     remove.disabled = it.status === 'converting';
   }
 

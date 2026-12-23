@@ -4,7 +4,7 @@ import { convertiblePaths, counts, type Filter } from '../queue';
 import { modelName } from './audiomodel';
 import type { Actions, View } from './context';
 import { h, keepFocus, setText } from './dom';
-import { updateNotice } from './update';
+import { footerNotice } from './update';
 
 export interface Footer {
   el: HTMLElement;
@@ -72,11 +72,15 @@ export function createFooter(actions: Actions): Footer {
       }
       const n = convertiblePaths(view.queue).length;
       setText(create, t('action.convertCount', { n }));
-      create.disabled = n === 0 || view.queue.running;
+      create.disabled = n === 0 || view.queue.running || view.audio.updating !== null;
       cancel.hidden = !view.queue.running;
-      const notice = updateNotice(view.update);
+      const notice = footerNotice(view);
       const download = view.audio.download;
-      keepFocus(el, () => (downloadEl.hidden = download === null), [create, ...buttons.map((b) => b.btn)]);
+      const showNotices = () => {
+        downloadEl.hidden = download === null;
+        updateEl.hidden = notice === null;
+      };
+      keepFocus(el, showNotices, [create, ...buttons.map((b) => b.btn)]);
       el.classList.toggle('has-download', download !== null);
       if (download) {
         const label = t('audio.downloading', { model: modelName(download.model) });
@@ -86,8 +90,6 @@ export function createFooter(actions: Actions): Footer {
         downloadBar.value = download.percent;
         setText(downloadPercent, percent);
       }
-      // Installing an update restarts the app, which would end the download.
-      updateEl.hidden = notice === null || (download !== null && !notice.busy);
       if (notice) {
         setText(updateText, t(notice.textKey, { version: notice.version }));
         setText(updateButton, t(notice.buttonKey));

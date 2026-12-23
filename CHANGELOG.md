@@ -32,6 +32,11 @@ it needs macOS 11 or later.
 - Model downloads no longer fail on a slow connection. They give up only when the server sends
   nothing for a minute, and they check the free disk space first.
 
+### Fixed
+
+- Installing an update no longer interrupts a running conversion. The update is offered again when
+  the work is done, and no new work starts while it is being installed.
+
 ## [0.2.1] - 2026-11-01
 
 ### Fixed

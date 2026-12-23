@@ -48,6 +48,7 @@ import { createPreview } from './ui/preview';
 import { openSettingsDialog } from './ui/settings';
 import { installShortcuts } from './ui/shortcuts';
 import { createToolbar } from './ui/toolbar';
+import { footerNotice } from './ui/update';
 
 /** Most files one folder drop may add (mirrors the backend limit). */
 const FOLDER_FILE_LIMIT = 1000;
@@ -121,7 +122,7 @@ function onConvertEvent(event: ConvertEvent): void {
 
 function convertPaths(requested: string[]): void {
   const paths = startablePaths(view.queue, requested);
-  if (paths.length === 0 || view.queue.running) return;
+  if (paths.length === 0 || view.queue.running || view.audio.updating !== null) return;
   setView({ queue: beginBatch(view.queue, paths), notice: null });
   audio.setConverting(true);
   convert(paths, t('audio.noSpeech'), onConvertEvent)
@@ -202,11 +203,15 @@ const actions: Actions = {
   },
   installUpdate() {
     const current = view.update;
-    if (!current || current.phase === 'installing') return;
+    const offer = footerNotice(view);
+    if (!current || !offer || offer.busy) return;
     setView({ update: { ...current, phase: 'installing' } });
+    // The restart comes as soon as the update is downloaded: nothing may start until then.
+    audio.setUpdating(current.version);
     installUpdate().catch((err: unknown) => {
       console.error('update install failed', err);
       setView({ update: { ...current, phase: 'failed' } });
+      audio.setUpdating(null);
     });
   },
   dismissNotice() {

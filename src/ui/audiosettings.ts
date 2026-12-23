@@ -1,6 +1,6 @@
 import type { AudioError, AudioStore } from '../audio';
 import { t } from '../i18n';
-import { audioErrorText, modelRows } from './audiomodel';
+import { audioErrorText, modelRows, updatingText } from './audiomodel';
 import { h, keepFocus, setText } from './dom';
 
 export interface AudioSection {
@@ -56,16 +56,18 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
     return { radio, meta, download, remove, stop, progress, progressText, progressRow, el };
   });
 
+  const hint = h('small', { class: 'hint', role: 'status' });
   const el = h(
     'fieldset',
     { class: 'speech' },
     h('legend', {}, t('settings.audio')),
-    h('small', { class: 'hint' }, t('settings.audioHint')),
+    hint,
     ...rows.map((r) => r.el),
   );
 
   function render(): void {
     const state = store.state();
+    setText(hint, updatingText(state) ?? t('settings.audioHint'));
     modelRows(state, otherDownload).forEach((view, i) => {
       const row = rows[i]!;
       const downloading = view.percent !== null;

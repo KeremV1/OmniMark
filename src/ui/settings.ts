@@ -11,7 +11,7 @@ import {
   type SettingsLanguage,
   type ZipOutput,
 } from '../api';
-import type { AudioStore } from '../audio';
+import type { AudioState, AudioStore } from '../audio';
 import { getLang, LANGS, LANGUAGE_NAMES, type MessageKey, t } from '../i18n';
 import { formatMegabytes } from '../platform';
 import { createAudioSection } from './audiosettings';
@@ -120,13 +120,14 @@ export function openSettingsDialog({ settings, onSave, describeError, audio }: S
   const stopButton = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, t('ocr.downloadCancel'));
   const progressRow = h('div', { class: 'ocr-progress', hidden: true }, progress, progressText, stopButton);
 
+  const downloadBlocked = (state: AudioState): boolean => state.download !== null || state.updating !== null;
   let status: OcrStatus | null = null;
   let downloading = false;
   const renderStatus = (): void => {
     if (!status) return;
     statusList.replaceChildren(...ocrStatusLines(status).map((line) => h('li', {}, line)));
     downloadButton.hidden = !status.needsDownload || downloading;
-    downloadButton.disabled = audio.state().download !== null;
+    downloadButton.disabled = downloadBlocked(audio.state());
     progressRow.hidden = !downloading;
     setText(downloadButton, t('ocr.download', { size: formatMegabytes(status.ocrsDownloadBytes, getLang()) }));
   };
@@ -194,7 +195,7 @@ export function openSettingsDialog({ settings, onSave, describeError, audio }: S
 
   const audioSection = createAudioSection(audio, (text) => setDialogError(errorLine, text));
   const unsubscribeAudio = audio.subscribe((state) => {
-    downloadButton.disabled = state.download !== null;
+    downloadButton.disabled = downloadBlocked(state);
   });
 
   const logs = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, svg(icons.folder), t('settings.openLogs'));

@@ -1,5 +1,6 @@
 import type { MessageKey } from '../i18n';
 import type { UpdateState } from '../updater';
+import type { View } from './context';
 
 export interface UpdateNotice {
   textKey: MessageKey;
@@ -10,9 +11,12 @@ export interface UpdateNotice {
   busy: boolean;
 }
 
-/** What the footer shows for `update`; `null` hides the notice. */
-export function updateNotice(update: UpdateState | null): UpdateNotice | null {
-  if (!update) return null;
+/**
+ * What the footer shows for `update`; `null` hides the notice. Installing restarts the app, so it is
+ * not offered while `working` (a conversion or a model download runs).
+ */
+export function updateNotice(update: UpdateState | null, working = false): UpdateNotice | null {
+  if (!update || (working && update.phase !== 'installing')) return null;
   switch (update.phase) {
     case 'available':
       return { textKey: 'update.available', version: update.version, buttonKey: 'update.install', busy: false };
@@ -21,4 +25,8 @@ export function updateNotice(update: UpdateState | null): UpdateNotice | null {
     case 'failed':
       return { textKey: 'update.failed', version: update.version, buttonKey: 'update.install', busy: false };
   }
+}
+
+export function footerNotice(view: View): UpdateNotice | null {
+  return updateNotice(view.update, view.queue.running || view.audio.download !== null);
 }

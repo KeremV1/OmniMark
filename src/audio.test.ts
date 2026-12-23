@@ -211,6 +211,18 @@ describe('audio store', () => {
     expect(store.state().status?.active).toBe('advanced');
   });
 
+  it('starts no download while an update is being installed', async () => {
+    const b = backend();
+    const store = createAudioStore(b.api);
+    store.setUpdating('0.3.0');
+    await store.download('standard');
+    expect(b.api.download).not.toHaveBeenCalled();
+    expect(store.state().download).toBeNull();
+    store.setUpdating(null);
+    void store.download('standard');
+    expect(b.api.download).toHaveBeenCalledOnce();
+  });
+
   it('shows a failed status check only where errors are shown', async () => {
     const b = backend();
     const unseen = vi.fn();
