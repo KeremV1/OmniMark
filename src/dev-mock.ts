@@ -231,6 +231,10 @@ export function installDevMock(): void {
         case 'set_audio_model':
           activeModel = args.model as AudioModel;
           return audioStatus();
+        case 'audio_gpu':
+          return { name: 'NVIDIA GeForce RTX 4050 Laptop GPU', enabled: true, experimental: false };
+        case 'set_audio_gpu':
+          return null;
         case 'delete_audio_model':
           installed = installed.filter((m) => m !== args.model);
           if (activeModel === args.model) activeModel = installed[0] ?? null;

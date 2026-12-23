@@ -4,8 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use omnimark_core::audio::models::{choose_model, AudioModel};
-use omnimark_core::audio::{locate_helper, AudioOptions, HelperTranscriber, HELPER_ENV};
+use omnimark_core::audio::{
+    gpu_name, locate_gpu_helper, locate_helper, AudioOptions, HelperTranscriber, GPU_HELPER_ENV,
+    HELPER_ENV,
+};
 use serde::Serialize;
+
+use crate::settings::{AudioSettings, GPU_IS_EXPERIMENTAL};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,20 +42,55 @@ impl AudioStatus {
     }
 }
 
+/// The graphics card as the settings dialog shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioGpu {
+    pub name: String,
+    pub enabled: bool,
+    /// Not tried out on this system yet.
+    pub experimental: bool,
+}
+
+impl AudioGpu {
+    pub fn new(name: String, settings: &AudioSettings) -> Self {
+        Self {
+            name,
+            enabled: settings.gpu_enabled(),
+            experimental: GPU_IS_EXPERIMENTAL,
+        }
+    }
+}
+
+/// The folder of the running program, where the helpers are.
+fn program_folder() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_default()
+}
+
+fn gpu_helper() -> Option<PathBuf> {
+    locate_gpu_helper(std::env::var_os(GPU_HELPER_ENV), &program_folder())
+}
+
+/// Name of the usable graphics card. Starts the helper, which wakes up the card: only for the
+/// settings dialog, not at the start of the app.
+pub fn find_gpu() -> Option<String> {
+    gpu_name(&gpu_helper()?)
+}
+
 /// The speech engine for one batch; `None` without a model, so audio files ask for one.
 pub fn batch_options(
     models_root: &Path,
-    preferred: Option<AudioModel>,
+    settings: &AudioSettings,
     no_speech_text: String,
 ) -> Option<AudioOptions> {
-    let model = choose_model(models_root, preferred)?.path(models_root);
-    let folder = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf))
-        .unwrap_or_default();
-    let helper: PathBuf = locate_helper(std::env::var_os(HELPER_ENV), &folder);
+    let model = choose_model(models_root, settings.model)?.path(models_root);
+    let helper = locate_helper(std::env::var_os(HELPER_ENV), &program_folder());
+    let gpu = settings.gpu_enabled().then(gpu_helper).flatten();
     Some(AudioOptions {
-        transcriber: Arc::new(HelperTranscriber::new(helper, model)),
+        transcriber: Arc::new(HelperTranscriber::new(helper, model).with_gpu(gpu)),
         no_speech_text,
     })
 }
@@ -91,9 +131,10 @@ pub(crate) mod tests {
     fn a_batch_gets_a_transcriber_only_with_an_installed_model() {
         let dir = tempfile::tempdir().unwrap();
         let text = "Konuşma algılanmadı.";
-        assert!(batch_options(dir.path(), None, text.into()).is_none());
+        let settings = AudioSettings::default();
+        assert!(batch_options(dir.path(), &settings, text.into()).is_none());
         install(dir.path(), AudioModel::Standard);
-        let options = batch_options(dir.path(), None, text.into()).unwrap();
+        let options = batch_options(dir.path(), &settings, text.into()).unwrap();
         assert_eq!(options.no_speech_text, text);
     }
 }

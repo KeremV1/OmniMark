@@ -14,7 +14,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::audio::{batch_options, AudioStatus};
+use crate::audio::{batch_options, find_gpu, AudioGpu, AudioStatus};
 use crate::error::AppError;
 use crate::inspect::{inspect, InspectResult};
 use crate::jobs::{run_batch, BatchRequest, ConvertEvent};
@@ -81,7 +81,7 @@ pub async fn convert(
     tauri::async_runtime::spawn_blocking(move || {
         let mut options = ConvertOptions {
             extract_images: settings.extract_images,
-            audio: batch_options(&models_root, settings.audio.model, no_speech_text),
+            audio: batch_options(&models_root, &settings.audio, no_speech_text),
             ..ConvertOptions::default()
         };
         let mut ocr_warning = None;
@@ -733,6 +733,23 @@ pub fn delete_audio_model(
     remove_audio_model(&state, model)
 }
 
+/// The graphics card that can transcribe; `None` without one. Looked for once per start, off the
+/// UI thread.
+#[tauri::command]
+pub async fn audio_gpu(state: State<'_, AppState>) -> Result<Option<AudioGpu>, AppError> {
+    let found = state.gpu.clone();
+    let name = tauri::async_runtime::spawn_blocking(move || found.get_or_init(find_gpu).clone())
+        .await
+        .unwrap_or_default();
+    Ok(name.map(|name| AudioGpu::new(name, &current_settings(&state).audio)))
+}
+
+#[tauri::command]
+pub fn set_audio_gpu(state: State<'_, AppState>, enabled: bool) -> Result<(), AppError> {
+    update_settings(&state, |settings| settings.audio.gpu = Some(enabled))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -782,6 +799,7 @@ mod tests {
             running: Mutex::new(None),
             models_root: dir.join("models"),
             downloading: Mutex::new(None),
+            gpu: Default::default(),
         }
     }
 

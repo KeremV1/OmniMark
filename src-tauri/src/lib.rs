@@ -21,6 +21,8 @@ pub struct AppState {
     /// Where downloaded OCR and speech models live (`<app local data>/models`).
     pub models_root: std::path::PathBuf,
     pub downloading: Mutex<Option<omnimark_core::CancelToken>>,
+    /// Name of the graphics card for audio, once looked for.
+    pub gpu: Arc<std::sync::OnceLock<Option<String>>>,
 }
 
 /// Dependencies log at Warn and the app at Info. The HTML parser crates are silenced: at
@@ -74,6 +76,7 @@ pub fn run() {
                 running: Mutex::new(None),
                 models_root,
                 downloading: Mutex::new(None),
+                gpu: Default::default(),
             });
             webview_mem::build_main_window(app)?;
             Ok(())
@@ -96,7 +99,9 @@ pub fn run() {
             commands::audio_status,
             commands::download_audio_model,
             commands::set_audio_model,
-            commands::delete_audio_model
+            commands::delete_audio_model,
+            commands::audio_gpu,
+            commands::set_audio_gpu
         ])
         .run(tauri::generate_context!())
         .expect("error while running OmniMark");

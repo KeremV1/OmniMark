@@ -1,7 +1,9 @@
+import { audioGpu, setAudioGpu } from '../api';
 import type { AudioError, AudioStore } from '../audio';
 import { t } from '../i18n';
 import { audioErrorText, modelRows, updatingText } from './audiomodel';
 import { h, keepFocus, setText } from './dom';
+import { errorText } from './errors';
 
 export interface AudioSection {
   el: HTMLElement;
@@ -56,6 +58,32 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
     return { radio, meta, download, remove, stop, progress, progressText, progressRow, el };
   });
 
+  // Shown once a usable graphics card is known.
+  const gpuBox = h('input', { type: 'checkbox', id: 'audio-gpu', 'aria-describedby': 'audio-gpu-hint', onchange: () => void changeGpu() }) as HTMLInputElement;
+  const gpuName = h('span', {});
+  const gpuHint = h('small', { class: 'hint', id: 'audio-gpu-hint' });
+  const gpuRow = h('div', { class: 'field field-check audio-gpu', hidden: true }, gpuBox, h('label', { for: 'audio-gpu' }, gpuName, gpuHint));
+
+  async function loadGpu(): Promise<void> {
+    const gpu = await audioGpu().catch(() => null);
+    if (!gpu) return;
+    gpuBox.checked = gpu.enabled;
+    setText(gpuName, t('settings.gpu', { name: gpu.name }));
+    setText(gpuHint, [t('settings.gpuHint'), gpu.experimental ? t('settings.gpuExperimental') : ''].filter(Boolean).join(' '));
+    gpuRow.hidden = false;
+  }
+
+  async function changeGpu(): Promise<void> {
+    const enabled = gpuBox.checked;
+    try {
+      await setAudioGpu(enabled);
+      showError(null);
+    } catch (err) {
+      gpuBox.checked = !enabled;
+      showError(errorText(err));
+    }
+  }
+
   const hint = h('small', { class: 'hint', role: 'status' });
   const el = h(
     'fieldset',
@@ -63,6 +91,7 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
     h('legend', {}, t('settings.audio')),
     hint,
     ...rows.map((r) => r.el),
+    gpuRow,
   );
 
   function render(): void {
@@ -96,6 +125,7 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
   const unsubscribe = store.subscribe(render, { showsErrors: true });
   render();
   void store.refresh();
+  void loadGpu();
 
   return {
     el,
