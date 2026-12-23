@@ -108,6 +108,10 @@ mod tests {
         };
         assert!(registry.convert_file(&docx, &mut ctx).is_ok());
 
+        let avi = dir.path().join("film.mp3");
+        std::fs::write(&avi, b"RIFF\0\0\0\0AVI LIST\0\0\0\0").unwrap();
+        assert!(!registry.reads_path(&avi));
+
         // Text says nothing: a damaged recording must fail as audio. Neither does the MP4 family,
         // whose brands many voice recorders use.
         for (name, bytes) in [

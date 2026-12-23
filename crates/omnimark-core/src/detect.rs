@@ -78,14 +78,14 @@ fn is_ogg_video(bytes: &[u8]) -> bool {
             .any(|w| w == b"\x80theora")
 }
 
-/// Content that an audio extension must not claim: a document or image with the wrong name, and
-/// Ogg files without a decoder here (Opus, video). Plain text proves nothing, and the MP4 family
+/// Content that an audio extension must not claim: a document, image or video with the wrong name,
+/// and Ogg files without a decoder here (Opus, video). Plain text proves nothing, and the MP4 family
 /// uses the same marks for audio and video.
 fn is_not_audio(mime: &str) -> bool {
     match mime {
-        "audio/opus" | "video/ogg" => true,
-        "text/plain" => false,
-        _ => !mime.starts_with("audio/") && !mime.starts_with("video/"),
+        "audio/opus" => true,
+        "text/plain" | "video/mp4" | "video/x-m4v" | "video/quicktime" => false,
+        _ => !mime.starts_with("audio/"),
     }
 }
 
