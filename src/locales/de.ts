@@ -164,6 +164,7 @@ const de: Messages = {
   'audio.notInstalled': 'Nicht installiert',
   'warning.noSpeech': 'Es wurde keine Sprache erkannt.',
   'warning.audioIncomplete': 'Ein Teil der Aufnahme konnte nicht gelesen werden; das Transkript ist möglicherweise unvollständig.',
+  'warning.gpuFailed': 'Die Grafikkarte konnte nicht verwendet werden; der Prozessor hat die Aufnahme transkribiert.',
   'warning.tableTruncated': 'Eine große Tabelle wurde gekürzt.',
   'warning.hiddenSheet': 'Ausgeblendetes Blatt übersprungen: {name}',
   'warning.sheetTooLarge': 'Das Blatt {name} ist zu groß und wurde übersprungen.',

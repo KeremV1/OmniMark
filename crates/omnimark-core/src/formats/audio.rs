@@ -106,6 +106,9 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
     if transcript.truncated {
         document.warn(Warning::AudioIncomplete);
     }
+    if transcript.gpu_failed {
+        document.warn(Warning::GpuFailed);
+    }
     document
 }
 
@@ -309,6 +312,7 @@ mod tests {
             artist: Some("A".into()),
             album: Some("B".into()),
             truncated: true,
+            gpu_failed: true,
             ..Transcript::default()
         };
         let doc = render(&t, "file", "Konuşma algılanmadı.");
@@ -316,7 +320,14 @@ mod tests {
             doc.markdown,
             "# Song \\*1\\*\n\nArtist: A\n\nAlbum: B\n\nKonuşma algılanmadı."
         );
-        assert_eq!(doc.warnings, [Warning::NoSpeech, Warning::AudioIncomplete]);
+        assert_eq!(
+            doc.warnings,
+            [
+                Warning::NoSpeech,
+                Warning::AudioIncomplete,
+                Warning::GpuFailed
+            ]
+        );
         // The gap can be anywhere, so the warning must not promise the text before it is complete.
         assert_eq!(
             Warning::AudioIncomplete.to_string(),

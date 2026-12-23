@@ -161,17 +161,26 @@ impl Transcriber for HelperTranscriber {
                 .map_err(|e| AudioError::new(AudioErrorKind::Io, e.to_string()))?,
             model: self.model.clone(),
         };
+        let mut gpu_failed = false;
         if let Some(helper) = &self.gpu_helper {
             if !self.gpu_failed.load(Ordering::Relaxed) {
                 match run(helper, &request, Some(GPU_SILENCE), cancel, progress) {
                     Err(error) if !is_about_the_file(&error) => {
                         self.gpu_failed.store(true, Ordering::Relaxed);
+                        // A computer without a card is nothing to report.
+                        let no_card = AudioErrorKind::Gpu;
+                        gpu_failed =
+                            !matches!(error, AudioError::Engine { kind, .. } if kind == no_card);
                     }
                     result => return result,
                 }
             }
         }
-        run(&self.helper, &request, None, cancel, progress)
+        let transcript = run(&self.helper, &request, None, cancel, progress)?;
+        Ok(Transcript {
+            gpu_failed,
+            ..transcript
+        })
     }
 }
 

@@ -42,6 +42,8 @@ pub struct Transcript {
     pub segments: Vec<Segment>,
     /// Some audio could not be read, at the end or in the middle; `segments` cover the rest.
     pub truncated: bool,
+    /// There is a graphics card, but it failed on this file and the processor took over.
+    pub gpu_failed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

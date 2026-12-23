@@ -112,10 +112,13 @@ fn the_processor_takes_over_when_the_graphics_card_fails() {
     let broken = std::env::current_exe().unwrap();
     for gpu in ["does-not-exist".into(), broken] {
         let transcriber = HelperTranscriber::new(HELPER.into(), model.clone()).with_gpu(Some(gpu));
-        for _ in 0..2 {
+        // It is tried, and reported, only once.
+        for reported in [true, false] {
             let audio = fixture("markitdown/files/test.wav");
             let result = transcriber.transcribe(&audio, &CancelToken::new(), &|_| {});
-            assert_eq!(heard(&result.unwrap()), 5);
+            let transcript = result.unwrap();
+            assert_eq!(heard(&transcript), 5);
+            assert_eq!(transcript.gpu_failed, reported);
         }
     }
 }

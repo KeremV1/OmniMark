@@ -164,6 +164,7 @@ const ptBR: Messages = {
   'audio.notInstalled': 'Não instalado',
   'warning.noSpeech': 'Nenhuma fala foi detectada.',
   'warning.audioIncomplete': 'Não foi possível ler parte do áudio; a transcrição pode estar incompleta.',
+  'warning.gpuFailed': 'Não foi possível usar a placa de vídeo; o processador transcreveu a gravação.',
   'warning.tableTruncated': 'Uma tabela grande foi truncada.',
   'warning.hiddenSheet': 'Planilha oculta ignorada: {name}',
   'warning.sheetTooLarge': 'A planilha {name} é grande demais e foi ignorada.',

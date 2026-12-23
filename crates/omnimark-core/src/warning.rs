@@ -77,6 +77,8 @@ pub enum Warning {
     AudioIncomplete,
     #[error("No speech was detected.")]
     NoSpeech,
+    #[error("The graphics card could not be used; the processor transcribed the recording.")]
+    GpuFailed,
 
     // Archives. `names` holds only the first files.
     #[error(

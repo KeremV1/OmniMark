@@ -164,6 +164,7 @@ const ru: Messages = {
   'audio.notInstalled': 'Не установлена',
   'warning.noSpeech': 'Речь не обнаружена.',
   'warning.audioIncomplete': 'Часть аудио не удалось прочитать; расшифровка может быть неполной.',
+  'warning.gpuFailed': 'Не удалось использовать видеокарту; запись расшифровал процессор.',
   'warning.tableTruncated': 'Большая таблица была сокращена.',
   'warning.hiddenSheet': 'Скрытый лист пропущен: {name}',
   'warning.sheetTooLarge': 'Лист {name} слишком большой и был пропущен.',

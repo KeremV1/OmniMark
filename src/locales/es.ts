@@ -164,6 +164,7 @@ const es: Messages = {
   'audio.notInstalled': 'No instalado',
   'warning.noSpeech': 'No se detectó voz.',
   'warning.audioIncomplete': 'No se pudo leer parte del audio; la transcripción puede estar incompleta.',
+  'warning.gpuFailed': 'No se pudo usar la tarjeta gráfica; el procesador transcribió la grabación.',
   'warning.tableTruncated': 'Se recortó una tabla grande.',
   'warning.hiddenSheet': 'Hoja oculta omitida: {name}',
   'warning.sheetTooLarge': 'La hoja {name} es demasiado grande y se omitió.',

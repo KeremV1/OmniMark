@@ -163,6 +163,7 @@ export const en = {
   'audio.notInstalled': 'Not installed',
   'warning.noSpeech': 'No speech was detected.',
   'warning.audioIncomplete': 'Some of the audio could not be read; the transcript may be incomplete.',
+  'warning.gpuFailed': 'The graphics card could not be used; the processor transcribed the recording.',
   'warning.tableTruncated': 'A large table was cut short.',
   'warning.hiddenSheet': 'Hidden sheet skipped: {name}',
   'warning.sheetTooLarge': 'Sheet {name} is too large and was skipped.',

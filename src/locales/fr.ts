@@ -164,6 +164,7 @@ const fr: Messages = {
   'audio.notInstalled': 'Non installé',
   'warning.noSpeech': 'Aucune parole n’a été détectée.',
   'warning.audioIncomplete': 'Une partie de l’audio n’a pas pu être lue ; la transcription est peut-être incomplète.',
+  'warning.gpuFailed': 'La carte graphique n’a pas pu être utilisée ; le processeur a transcrit l’enregistrement.',
   'warning.tableTruncated': 'Un grand tableau a été tronqué.',
   'warning.hiddenSheet': 'Feuille masquée ignorée : {name}',
   'warning.sheetTooLarge': 'La feuille {name} est trop grande et a été ignorée.',

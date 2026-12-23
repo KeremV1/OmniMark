@@ -164,6 +164,7 @@ const tr: Messages = {
   'audio.notInstalled': 'Yüklü değil',
   'warning.noSpeech': 'Konuşma algılanmadı.',
   'warning.audioIncomplete': 'Sesin bir bölümü okunamadı; metin eksik olabilir.',
+  'warning.gpuFailed': 'Ekran kartı kullanılamadı; kaydı işlemci yazıya döktü.',
   'warning.tableTruncated': 'Büyük bir tablo kısaltıldı.',
   'warning.hiddenSheet': 'Gizli sayfa atlandı: {name}',
   'warning.sheetTooLarge': '{name} sayfası çok büyük olduğu için atlandı.',
