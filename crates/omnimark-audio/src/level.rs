@@ -13,6 +13,7 @@ const MAX_GAIN_DB: f32 = 36.0;
 /// The peak limit follows the sound in steps of 10 ms.
 const STEP: usize = RATE as usize / 100;
 const PEAK: f32 = 0.99;
+const STEADY_DB: f32 = 10.0;
 
 fn db(samples: &[f32]) -> f32 {
     let mean = samples.iter().map(|s| s * s).sum::<f32>() / samples.len().max(1) as f32;
@@ -48,6 +49,15 @@ fn loudest_near(values: &[f32], reach: usize) -> Vec<f32> {
 /// True when no half second is louder than the silence limit.
 pub fn is_silent(samples: &[f32]) -> bool {
     samples.chunks(BLOCK).all(|block| db(block) < SILENCE_DB)
+}
+
+/// True when the sound is about equally loud all the time, like noise. Speech has pauses: clean
+/// speech varies by 17 dB and more, noise by 7 dB and less.
+pub fn is_steady(samples: &[f32]) -> bool {
+    let mut levels: Vec<f32> = samples.chunks(10 * STEP).map(db).collect();
+    levels.sort_by(f32::total_cmp);
+    let at = |percent: usize| levels[(levels.len() - 1) * percent / 100];
+    levels.is_empty() || at(95) - at(5) < STEADY_DB
 }
 
 /// Raises quiet passages in place, never so far that a peak is cut off; normal and loud ones stay
@@ -120,6 +130,16 @@ mod tests {
             let from = second * RATE as usize;
             assert!((db(&samples[from..from + BLOCK]) - TARGET_DB).abs() < 1.0);
         }
+    }
+
+    #[test]
+    fn only_a_sound_without_pauses_is_steady() {
+        let mut samples = tone(0.1, 10);
+        assert!(is_steady(&samples) && is_steady(&[]));
+        for pause in samples.chunks_mut(RATE as usize).step_by(4) {
+            pause.iter_mut().for_each(|s| *s *= 0.1);
+        }
+        assert!(!is_steady(&samples));
     }
 
     #[test]

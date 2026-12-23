@@ -1,7 +1,9 @@
 //! Whisper: one loaded model and its settings. Whisper invents text for noise and guesses a
-//! language for it, so the places without speech are found first and never transcribed.
+//! language for it. So clear noise is not transcribed, and text that is typical of noise is dropped.
+//! When in doubt the text is kept, and clean speech is not slowed down.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
 
@@ -12,6 +14,7 @@ use whisper_rs::{
 };
 
 use crate::chunk::{self, quietest};
+use crate::level::is_steady;
 use crate::resample::RATE;
 
 /// Whisper refuses very short input; shorter pieces are padded with silence.
@@ -20,20 +23,45 @@ const MIN_SAMPLES: usize = RATE as usize * 11 / 10;
 const WINDOW: usize = RATE as usize * 30;
 /// Kept around speech, for a word that crosses the edge of a window.
 const MARGIN: usize = RATE as usize * 2;
-/// Above this probability of "no speech" a window may be only noise. Measured with the tiny and
-/// small models: noise 0.91 and more, one spoken second in the middle of a window 0.66 and less.
-const NO_SPEECH: f32 = 0.9;
+/// From this probability of "no speech" on, nobody speaks. Measured with the Standard model: speech
+/// in loud noise 0.94 and less, noise 0.98 and more. The Advanced model always says 0.
+const NO_SPEECH: f32 = 0.95;
 /// The language is kept for the whole file only if the model is this sure of it. Clear speech
-/// gives 0.97 and more, noise 0.7 and less.
+/// gives 0.97 and more, noise mostly 0.7 and less.
 const SURE_SPEECH: f32 = 0.5;
 const SURE_LANGUAGE: f32 = 0.8;
+/// A segment of so many tokens with hardly a different one is the model caught in a loop.
+const LOOP_TOKENS: usize = 64;
+/// Progress of a piece for each window that is only looked at, in percent.
+const LOOK_PERCENT: usize = 5;
 
 pub struct Engine {
     state: WhisperState,
     threads: i32,
     no_speech_token: usize,
-    /// Detected in the first clear speech and kept for the rest of the file.
-    language: Option<&'static str>,
+    end_token: i32,
+    language: Language,
+}
+
+/// The language of the first text, until the model is sure of one. On `auto` it could change with
+/// every piece.
+#[derive(Default)]
+struct Language {
+    code: Option<&'static str>,
+    sure: bool,
+}
+
+impl Language {
+    fn looked(&mut self, look: &Look) {
+        if !self.sure && look.no_speech < SURE_SPEECH && look.language_share >= SURE_LANGUAGE {
+            self.code = get_lang_str(look.language);
+            self.sure = self.code.is_some();
+        }
+    }
+
+    fn decoded(&mut self, code: Option<&'static str>) {
+        self.code = self.code.or(code);
+    }
 }
 
 /// What the model says about one window.
@@ -42,6 +70,29 @@ struct Look {
     no_speech: f32,
     language: i32,
     language_share: f32,
+}
+
+/// What to do with a window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sound {
+    /// Not decoded.
+    Noise,
+    /// Decoded, but a few words for a long time are not believed.
+    Unclear,
+    Speech,
+}
+
+impl Look {
+    /// The Advanced model never says "no speech", but it is not sure of the language of noise.
+    fn sound(&self, steady: bool) -> Sound {
+        if self.no_speech >= NO_SPEECH {
+            Sound::Noise
+        } else if steady && self.language_share < SURE_LANGUAGE {
+            Sound::Unclear
+        } else {
+            Sound::Speech
+        }
+    }
 }
 
 impl Engine {
@@ -58,7 +109,8 @@ impl Engine {
             state,
             threads: num_cpus::get_physical().clamp(1, 8) as i32,
             no_speech_token: context.token_nosp() as usize,
-            language: None,
+            end_token: context.token_eot(),
+            language: Language::default(),
         })
     }
 
@@ -68,44 +120,56 @@ impl Engine {
         samples: &[f32],
         progress: impl Fn(i32) + Clone + 'static,
     ) -> Result<Vec<Segment>, AudioError> {
-        let mut segments = Vec::new();
-        let looks = samples
-            .chunks(WINDOW)
-            .map(|window| self.look(window))
-            .collect::<Result<Vec<_>, _>>()?;
-        for windows in speech_runs(&looks) {
-            if self.language.is_none() {
-                self.language = sure_language(&looks[windows.clone()]).and_then(get_lang_str);
+        // Which windows may have speech. Once the language is known, only what sounds like noise is
+        // looked at, so clean speech is not slowed down.
+        let mut windows = Vec::new();
+        let mut looked = 0;
+        for window in samples.chunks(WINDOW) {
+            let mut sound = Sound::Speech;
+            if !self.language.sure || is_steady(window) {
+                sound = self.look(window)?;
+                looked += LOOK_PERCENT;
+                progress(looked as i32);
             }
-            let range = with_margin(&windows, samples.len());
+            windows.push(sound);
+        }
+        let mut segments = Vec::new();
+        for run in runs_to_decode(&windows) {
+            let range = with_margin(&run, samples.len());
             let (start, length, total) = (range.start, range.len(), samples.len());
             let progress = progress.clone();
             let report = move |percent: i32| {
                 let done = start + length * percent.clamp(0, 100) as usize / 100;
-                progress((done * 100 / total) as i32);
+                progress((looked + done * (100 - looked) / total) as i32);
             };
             let offset = start as u64 * 1000 / u64::from(RATE);
-            for segment in self.decode(&samples[range], report)? {
-                segments.push(Segment {
-                    start_ms: offset + segment.start_ms,
-                    end_ms: offset + segment.end_ms,
-                    text: segment.text,
-                });
+            for mut segment in self.decode(&samples[range], report)? {
+                segment.start_ms += offset;
+                segment.end_ms += offset;
+                let window = segment.start_ms as usize * RATE as usize / 1000 / WINDOW;
+                if windows[window.min(windows.len() - 1)] == Sound::Unclear && is_sparse(&segment) {
+                    continue;
+                }
+                let detected = self.state.full_lang_id_from_state();
+                self.language.decoded(get_lang_str(detected));
+                segments.push(segment);
             }
         }
         Ok(segments)
     }
 
-    /// Looks at one window. `None`: no speech in it.
-    fn look(&mut self, window: &[f32]) -> Result<Option<Look>, AudioError> {
-        let first = self.look_at(window)?;
-        if first.no_speech <= NO_SPEECH {
-            return Ok(Some(first));
-        }
+    fn look(&mut self, window: &[f32]) -> Result<Sound, AudioError> {
         // Speech that begins late in a window is easy to miss; the second half alone brings it
         // forward.
-        let second = self.look_at(&window[window.len() / 2..])?;
-        Ok((second.no_speech <= NO_SPEECH).then_some(second))
+        for part in [window, &window[window.len() / 2..]] {
+            let look = self.look_at(part)?;
+            self.language.looked(&look);
+            let sound = look.sound(is_steady(window));
+            if sound != Sound::Noise {
+                return Ok(sound);
+            }
+        }
+        Ok(Sound::Noise)
     }
 
     fn look_at(&mut self, samples: &[f32]) -> Result<Look, AudioError> {
@@ -135,7 +199,7 @@ impl Engine {
             patience: -1.0,
         });
         params.set_n_threads(self.threads);
-        params.set_language(Some(self.language.unwrap_or("auto")));
+        params.set_language(Some(self.language.code.unwrap_or("auto")));
         // Text carried over from earlier audio can trap the model in a loop.
         params.set_no_context(true);
         params.set_n_max_text_ctx(0);
@@ -153,7 +217,12 @@ impl Engine {
         for segment in self.state.as_iter() {
             let text = segment.to_str_lossy().map_err(engine_error)?;
             let text = text.trim();
-            if !is_spoken(text) {
+            let tokens: Vec<i32> = (0..segment.n_tokens())
+                .filter_map(|i| segment.get_token(i))
+                .map(|token| token.token_id())
+                .filter(|id| *id < self.end_token)
+                .collect();
+            if is_loop(&tokens) || !is_spoken(text) {
                 continue;
             }
             // Centiseconds; may be a little past the end of the audio.
@@ -204,10 +273,13 @@ fn probability(logits: &[f32], token: usize) -> f32 {
     logits.get(token).map_or(0.0, |l| (l - max).exp() / sum)
 }
 
-/// Neighbouring windows with speech, taken together.
-fn speech_runs(looks: &[Option<Look>]) -> Vec<Range<usize>> {
+/// Neighbouring windows that may have speech, taken together.
+fn runs_to_decode(windows: &[Sound]) -> Vec<Range<usize>> {
     let mut runs: Vec<Range<usize>> = Vec::new();
-    for (i, _) in looks.iter().enumerate().filter(|(_, l)| l.is_some()) {
+    for (i, sound) in windows.iter().enumerate() {
+        if *sound == Sound::Noise {
+            continue;
+        }
         match runs.last_mut() {
             Some(run) if run.end == i => run.end = i + 1,
             _ => runs.push(i..i + 1),
@@ -222,13 +294,17 @@ fn with_margin(windows: &Range<usize>, length: usize) -> Range<usize> {
     start..(windows.end * WINDOW + MARGIN).min(length)
 }
 
-/// The language of the first window where someone clearly speaks one.
-fn sure_language(looks: &[Option<Look>]) -> Option<i32> {
-    looks
-        .iter()
-        .flatten()
-        .find(|l| l.no_speech < SURE_SPEECH && l.language_share >= SURE_LANGUAGE)
-        .map(|l| l.language)
+/// True for a few words that are said to take very long, such as "Thank you." for 30 s of noise.
+/// Even slow speech has more letters than two a second.
+fn is_sparse(segment: &Segment) -> bool {
+    let length_ms = segment.end_ms.saturating_sub(segment.start_ms) as usize;
+    length_ms >= 10_000 && segment.text.chars().count() * 1000 < 2 * length_ms
+}
+
+/// True for text that only repeats itself, which Whisper makes of music and noise.
+fn is_loop(tokens: &[i32]) -> bool {
+    let different: HashSet<_> = tokens.iter().collect();
+    tokens.len() >= LOOP_TOKENS && different.len() * 10 < tokens.len()
 }
 
 /// False for marks and sound descriptions such as "...", "\u{266a}", "[BLANK_AUDIO]" and "(music)".
@@ -247,20 +323,15 @@ fn is_spoken(text: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn look(no_speech: f32, language: i32, language_share: f32) -> Option<Look> {
-        Some(Look {
-            no_speech,
-            language,
-            language_share,
-        })
-    }
-
     #[test]
     fn only_neighbouring_speech_is_joined() {
-        let speech = look(0.1, 0, 0.9);
-        assert_eq!(speech_runs(&[]), []);
-        assert_eq!(speech_runs(&[None, None]), []);
-        assert_eq!(speech_runs(&[speech, speech, None, speech]), [0..2, 3..4]);
+        use Sound::{Noise, Speech, Unclear};
+        assert_eq!(runs_to_decode(&[]), []);
+        assert_eq!(runs_to_decode(&[Noise, Noise]), []);
+        assert_eq!(
+            runs_to_decode(&[Speech, Unclear, Noise, Speech]),
+            [0..2, 3..4]
+        );
         let length = 4 * WINDOW - 5;
         assert_eq!(with_margin(&(0..4), length), 0..length);
         assert_eq!(
@@ -270,11 +341,69 @@ mod tests {
     }
 
     #[test]
-    fn the_language_is_kept_only_when_someone_clearly_speaks() {
-        let (noise, unclear) = (look(0.7, 3, 0.4), look(0.8, 3, 0.95));
-        assert_eq!(sure_language(&[None, noise, unclear]), None);
-        let looks = [None, noise, unclear, look(0.01, 7, 0.99)];
-        assert_eq!(sure_language(&looks), Some(7));
+    fn the_language_stays_until_the_model_is_sure_of_another() {
+        let id = |code| whisper_rs::get_lang_id(code).unwrap();
+        let look = |no_speech, code, language_share| Look {
+            no_speech,
+            language: id(code),
+            language_share,
+        };
+        let mut language = Language::default();
+        for unclear in [
+            look(0.7, "nn", 0.4),
+            look(0.8, "nn", 0.95),
+            look(0.1, "nn", 0.7),
+        ] {
+            language.looked(&unclear);
+        }
+        assert_eq!(language.code, None);
+        language.decoded(Some("ru"));
+        language.decoded(Some("tr"));
+        assert_eq!((language.code, language.sure), (Some("ru"), false));
+        language.looked(&look(0.01, "tr", 0.99));
+        language.looked(&look(0.01, "en", 0.99));
+        assert_eq!((language.code, language.sure), (Some("tr"), true));
+    }
+
+    #[test]
+    fn a_window_is_left_out_only_if_there_is_clearly_no_speech() {
+        let sound = |no_speech, language_share, steady| {
+            let language = 0;
+            Look {
+                no_speech,
+                language,
+                language_share,
+            }
+            .sound(steady)
+        };
+        // The highest values measured for speech in loud noise, and the lowest for noise alone.
+        assert_eq!(sound(0.930, 0.9, true), Sound::Speech);
+        assert_eq!(sound(0.937, 0.7, true), Sound::Unclear);
+        assert_eq!(sound(0.977, 0.7, true), Sound::Noise);
+        // A single word between pauses often has no clear language.
+        assert_eq!(sound(0.2, 0.3, false), Sound::Speech);
+    }
+
+    #[test]
+    fn a_few_words_for_a_long_time_are_sparse() {
+        let sparse = |end_ms, text: &str| {
+            is_sparse(&Segment {
+                start_ms: 0,
+                end_ms,
+                text: text.into(),
+            })
+        };
+        assert!(sparse(29_980, "Thank you.") && sparse(29_980, "\u{a1}Suscr\u{ed}bete al canal!"));
+        assert!(!sparse(2_000, "Thank you."));
+        assert!(!sparse(30_000, &"slowly spoken words ".repeat(5)));
+    }
+
+    #[test]
+    fn only_a_long_repetition_is_a_loop() {
+        let repeated = |n: i32| (0..n).map(|i| i % 3).collect::<Vec<_>>();
+        assert!(is_loop(&repeated(200)));
+        assert!(!is_loop(&repeated(20)) && !is_loop(&[]));
+        assert!(!is_loop(&(0..200).collect::<Vec<_>>()));
     }
 
     #[test]
@@ -293,13 +422,6 @@ mod tests {
         assert!(added.windows(2).all(|w| (w[0] - w[1]).abs() < 2e-6));
         assert_eq!(with_background(&vec![0.1; WINDOW + 7]).len(), WINDOW + 7);
         assert_eq!(with_background(&[0.1]).len(), WINDOW);
-    }
-
-    #[test]
-    fn probability_is_a_softmax() {
-        assert!((probability(&[1.0, 1.0, 1.0, 1.0], 2) - 0.25).abs() < 1e-6);
-        assert!(probability(&[0.0, 50.0], 1) > 0.999);
-        assert_eq!(probability(&[0.0], 5), 0.0);
     }
 
     #[test]

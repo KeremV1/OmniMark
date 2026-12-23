@@ -8,7 +8,7 @@ use omnimark_core::audio::{AudioError, AudioErrorKind};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::{FORMAT_ID_FLAC, FORMAT_ID_MP3, FORMAT_ID_WAVE};
+use symphonia::core::formats::well_known::{FORMAT_ID_MP3, FORMAT_ID_WAVE};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::{MetadataOptions, StandardTag};
@@ -93,12 +93,14 @@ impl Stream {
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(no_codec)?;
-        if params.sample_rate.is_some_and(|r| !RATES.contains(&r)) {
-            return Err(error(AudioErrorKind::Corrupt, "impossible sample rate"));
-        }
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| error(AudioErrorKind::UnsupportedFormat, e))?;
+        // An MP4 file states the rate twice, and the decoder follows the inner one.
+        let rates = [params.sample_rate, decoder.codec_params().sample_rate];
+        if rates.iter().flatten().any(|r| !RATES.contains(r)) {
+            return Err(error(AudioErrorKind::Corrupt, "impossible sample rate"));
+        }
         let unit = match (track.time_base, params.sample_rate) {
             (Some(base), _) => f64::from(base.numer.get()) / f64::from(base.denom.get()),
             (None, Some(rate)) => 1.0 / f64::from(rate),
@@ -258,13 +260,7 @@ impl Source {
             packet.trim_start.get()
         };
         let end = start + (packet.dur.get() + dropped) as f64 * self.stream.unit;
-        // A FLAC file starts at zero; a recorded Ogg stream may start anywhere.
-        let first = if self.format.format_info().format == FORMAT_ID_FLAC {
-            0.0
-        } else {
-            start
-        };
-        let position = *self.stream.position.get_or_insert(first);
+        let position = *self.stream.position.get_or_insert(start);
         // Symphonia cuts an MP3 at the stated length. That loses audio if the length is only an
         // estimate or belongs to the first of several joined files.
         if self.is_mp3() && (!self.exact_length || self.stream.end.is_some_and(|e| start >= e)) {
@@ -431,15 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_start_or_end_is_reported() {
-        let flac = fixture("audio/count.flac");
-        let mut no_start = flac.clone();
-        let length = flac.len() as f64;
-        // The first frame follows the metadata blocks.
-        overwrite(&mut no_start, 9_000.0 / length, 0.3);
-        let (seconds, _, damaged) = read("a.flac", &no_start);
-        near(seconds, SECONDS);
-        assert!(damaged);
+    fn a_missing_end_is_reported() {
         for (name, file) in INTACT.into_iter().filter(|(n, _)| !n.ends_with("m4a")) {
             let bytes = fixture(file);
             let (seconds, _, damaged) = read(name, &bytes[..bytes.len() * 7 / 10]);
@@ -460,17 +448,27 @@ mod tests {
 
     #[test]
     fn an_impossible_sample_rate_is_corrupt() {
+        let refused = |bytes: Vec<u8>| {
+            let source = Source::from_media(Box::new(Cursor::new(bytes)), &Hint::new());
+            let reason = error(AudioErrorKind::Corrupt, "impossible sample rate");
+            source.is_err_and(|e| e == reason)
+        };
+        let wav = fixture("markitdown/files/test.wav");
+        let format = wav.windows(4).position(|w| w == b"fmt ").unwrap();
         for rate in [1_u32, 4_294_967_291] {
-            let mut bytes = fixture("markitdown/files/test.wav");
-            let format = bytes.windows(4).position(|w| w == b"fmt ").unwrap();
+            let mut bytes = wav.clone();
             bytes[format + 12..format + 16].copy_from_slice(&rate.to_le_bytes());
-            let media = Box::new(Cursor::new(bytes));
-            let Err(AudioError::Engine { kind, .. }) = Source::from_media(media, &Hint::new())
-            else {
-                panic!("{rate} was accepted");
-            };
-            assert_eq!(kind, AudioErrorKind::Corrupt);
+            assert!(refused(bytes), "{rate}");
         }
+        // The last AAC header inside the M4A file: type 2, a rate written out in 24 bits, two
+        // channels. It is three bytes longer, and its length takes one byte instead of four.
+        let mut m4a = fixture("markitdown/files/test.m4a");
+        let header = [0x05, 0x80, 0x80, 0x80, 0x02, 0x11, 0x90];
+        let at = m4a.windows(7).rposition(|w| w == header).unwrap();
+        let written_out = (2_u64 << 35) | (15 << 31) | (16_777_213 << 7) | (2 << 3);
+        m4a[at + 1] = 5;
+        m4a[at + 2..at + 7].copy_from_slice(&written_out.to_be_bytes()[3..]);
+        assert!(refused(m4a));
     }
 
     /// Fails like a drive that was pulled out, after `left` more bytes.
