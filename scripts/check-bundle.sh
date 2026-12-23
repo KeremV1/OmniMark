@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks a finished bundle: the license files and the speech engine are inside, the engine is signed on
-# macOS, and it starts from there.
+# Checks a finished bundle: the license files, pdfium and the speech engine are inside, both are signed on
+# macOS, and the engine starts from there.
 # Usage: check-bundle.sh [rust target]   (the same --target as the build, if any)
 # Meant for CI: on Windows it really installs the app, into C:\omnimark-check.
 set -euo pipefail
@@ -12,6 +12,15 @@ check_notices() {
     cmp "$file" "$1/$file" || { echo "$1/$file is missing or differs" >&2; exit 1; }
   done
 }
+# Without its library the app cannot open a PDF, and says so only then. $1: file in the package,
+# $2: the original, where the package must hold the same bytes.
+check_pdfium() {
+  # The real library has several megabytes.
+  [ -f "$1" ] && [ "$(wc -c < "$1")" -gt 1000000 ] || { echo "$1 is missing or no real library" >&2; exit 1; }
+  if [ -n "${2:-}" ]; then
+    cmp "$2" "$1" || { echo "$1 differs from $2" >&2; exit 1; }
+  fi
+}
 case "$(uname -s)" in
   Darwin)
     app="$BUNDLE/macos/OmniMark.app"
@@ -19,6 +28,8 @@ case "$(uname -s)" in
     helper="$app/Contents/MacOS/omnimark-transcriber"
     # A library or program macOS refuses only shows up when a file is opened, so check here:
     # everything must carry a signature and the app must not use the Hardened Runtime.
+    # Signing changes the file, so it cannot be compared.
+    check_pdfium "$lib"
     codesign --verify --strict --verbose=2 "$lib"
     codesign --verify --strict --verbose=2 "$helper"
     codesign --verify --deep --strict --verbose=2 "$app"
@@ -55,11 +66,14 @@ case "$(uname -s)" in
     dpkg-deb -x "$BUNDLE"/deb/*.deb "$dir"
     "$dir/usr/bin/omnimark-transcriber" --version
     check_notices "$dir/usr/lib/OmniMark"
+    check_pdfium "$dir/usr/lib/OmniMark/pdfium/libpdfium.so" vendor/pdfium/libpdfium.so
     appimage=$(ls "$PWD/$BUNDLE"/appimage/*.AppImage)
     # Unpacks into squashfs-root in the current folder; running it directly would need FUSE.
     (cd "$dir" && "$appimage" --appimage-extract >/dev/null)
     "$dir/squashfs-root/usr/bin/omnimark-transcriber" --version
     check_notices "$dir/squashfs-root/usr/lib/OmniMark"
+    # The AppImage tools may change libraries, so no comparison here.
+    check_pdfium "$dir/squashfs-root/usr/lib/OmniMark/pdfium/libpdfium.so"
     ;;
   *)
     setup=$(ls "$BUNDLE"/nsis/*-setup.exe)
@@ -70,6 +84,7 @@ case "$(uname -s)" in
     helper=/c/omnimark-check/omnimark-transcriber.exe
     "$helper" --version
     check_notices /c/omnimark-check
+    check_pdfium /c/omnimark-check/pdfium/pdfium.dll vendor/pdfium/pdfium.dll
     # Users may not have the Visual C++ runtime.
     vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
     dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | tail -n 1)
