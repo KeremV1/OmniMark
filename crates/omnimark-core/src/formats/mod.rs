@@ -8,6 +8,7 @@ pub mod image;
 pub mod omml;
 pub mod pdf;
 pub mod pptx;
+mod sheet_guard;
 pub mod text;
 pub mod xlsx;
 pub mod zip;

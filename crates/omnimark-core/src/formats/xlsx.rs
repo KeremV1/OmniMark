@@ -7,6 +7,7 @@ use quick_xml::events::Event;
 
 use crate::archive::Archive;
 use crate::error::{ConvertError, Result};
+use crate::formats::sheet_guard;
 use crate::markdown::{self, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS};
 use crate::ocr::{block_markdown, DocumentOcr};
 use crate::ooxml::{parse_relationships, rels_path_for, resolve_part};
@@ -40,8 +41,13 @@ impl Converter for XlsxConverter {
     }
 
     fn convert(&self, input: &Input, ctx: &mut ConvertContext<'_>) -> Result<Document> {
+        sheet_guard::check(&input.bytes, ctx)?;
         let mut workbook = open_workbook_auto_from_rs(Cursor::new(input.bytes.as_slice()))
             .map_err(ConvertError::corrupt)?;
+        // The binary format is not supported, whatever the file is called.
+        if matches!(workbook, Sheets::Xlsb(_)) {
+            return Err(ConvertError::Unsupported);
+        }
         let extension = input
             .path
             .extension()
@@ -114,9 +120,8 @@ fn sheet_grid(
 ) -> Result<Option<(Vec<Vec<String>>, bool)>> {
     match workbook {
         Sheets::Xlsx(xlsx) => xlsx_grid(xlsx, name, ctx),
-        // Residual risk: calamine parses XLS and ODS sheets into dense ranges while the workbook
-        // opens (`Range::from_sparse`), before any check here can run; ODS caps that at 100M
-        // cells, XLS has no cap. Only the copy into strings below is bounded.
+        // calamine built the dense grid of XLS and ODS sheets when it opened the workbook;
+        // `sheet_guard` bounded its size before that.
         other => {
             let range = other.worksheet_range(name).map_err(ConvertError::corrupt)?;
             let (height, width) = range.get_size();

@@ -21,6 +21,13 @@ All notable changes to OmniMark are listed here. The format follows
   selected, the button says "Convert again".
 - A file that has no progress to report yet shows a moving bar instead of 0%.
 
+### Fixed
+
+- Damaged or malicious `.xls` and `.ods` files that name very distant cells are refused instead of using up
+  the memory or never ending.
+- Large CSV files and long PDF files can be cancelled while they are read.
+- CSV files that start with many blank lines, or that use old Mac line ends, get the right columns.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

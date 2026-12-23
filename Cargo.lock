@@ -3187,6 +3187,7 @@ version = "0.3.0"
 dependencies = [
  "ab_glyph",
  "calamine",
+ "cfb",
  "chardetng",
  "dirs",
  "encoding_rs",

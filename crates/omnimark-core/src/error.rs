@@ -34,6 +34,8 @@ pub enum ConvertError {
     Encrypted,
     #[error("file is too large ({size} bytes, limit {limit})")]
     TooLarge { size: u64, limit: u64 },
+    #[error("the sheets of this file cover too many cells")]
+    SheetsTooLarge,
     #[error("cancelled")]
     Cancelled,
     #[error("i/o error: {0}")]
@@ -60,7 +62,7 @@ impl ConvertError {
             Self::UnsupportedVideo => ErrorKind::UnsupportedVideo,
             Self::Corrupt(_) => ErrorKind::Corrupt,
             Self::Encrypted => ErrorKind::Encrypted,
-            Self::TooLarge { .. } => ErrorKind::TooLarge,
+            Self::TooLarge { .. } | Self::SheetsTooLarge => ErrorKind::TooLarge,
             Self::Cancelled => ErrorKind::Cancelled,
             Self::Io(_) => ErrorKind::Io,
             Self::MissingComponent(_) => ErrorKind::MissingComponent,
