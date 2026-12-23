@@ -16,7 +16,12 @@ if [ "${1:-}" = "--gpu" ]; then
   NAME=omnimark-transcriber-gpu
   DIR=target/gpu
   case "$(uname -s)" in
-    Darwin) FEATURES=(--features metal) ;;
+    Darwin)
+      FEATURES=(--features metal)
+      # ggml's Metal code asks for the macOS version (`@available`). The function behind that is in a
+      # library of clang, which rustc does not link by itself.
+      export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=$(xcrun clang --print-runtime-dir)/libclang_rt.osx.a"
+      ;;
     *)
       [ -x "${VULKAN_SDK:-}/bin/glslc" ] || { echo "VULKAN_SDK is not set to a Vulkan SDK; see scripts/fetch-vulkan-sdk.sh" >&2; exit 1; }
       export PATH="$VULKAN_SDK/bin:$PATH" CMAKE_PREFIX_PATH="$VULKAN_SDK"
