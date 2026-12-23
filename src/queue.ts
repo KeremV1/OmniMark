@@ -122,14 +122,15 @@ export function beginBatch(state: QueueState, paths: string[]): QueueState {
   return { ...next, running: true };
 }
 
-/** Marks the run as over; used when `convert()` settles, whether or not `finished` arrived. */
-export function endBatch(state: QueueState): QueueState {
-  return { ...state, running: false };
+/** Stops the run and fails every item that is still mid-conversion, so none looks busy forever. */
+export function failBatch(state: QueueState, error: AppError): QueueState {
+  const next = mapItems(state, (i) => (i.status === 'converting' ? { ...i, status: 'failed', error } : i));
+  return { ...next, running: false };
 }
 
-/** `convert()` rejected: stop the run and fail every item that was still mid-conversion. */
-export function failBatch(state: QueueState, error: AppError): QueueState {
-  return endBatch(mapItems(state, (i) => (i.status === 'converting' ? { ...i, status: 'failed', error } : i)));
+/** `convert()` settled. A result that arrives after this still replaces the error of its item. */
+export function endBatch(state: QueueState): QueueState {
+  return failBatch(state, { kind: 'interrupted', message: 'the run ended without a result for this file' });
 }
 
 /** Selected items that may leave the list now (converting ones stay). */

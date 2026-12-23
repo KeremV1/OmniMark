@@ -141,6 +141,7 @@ const de: Messages = {
   'error.outOfMemory': 'Der Arbeitsspeicher reicht nicht aus. Schließen Sie andere Programme; wenn Sie das Modell „Erweitert“ verwenden, wechseln Sie zu „Standard“.',
   'error.unsupportedCpu': 'Dieser Computer unterstützt keine Audiotranskription.',
   'error.engineFailed': 'Die Audiotranskription wurde unerwartet beendet. Versuchen Sie es erneut; tritt der Fehler weiterhin auf, installieren Sie OmniMark neu.',
+  'error.interrupted': 'Die Konvertierung wurde beendet, bevor diese Datei fertig war. Versuchen Sie es erneut.',
   'error.downloadBusy': 'Es läuft bereits ein anderer Download. Warten Sie, bis er fertig ist, oder stoppen Sie ihn zuerst.',
   'download.network': 'Der Download ist fehlgeschlagen. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.',
   'download.diskSpace': 'Nicht genügend Speicherplatz. Geben Sie mindestens {size} frei und versuchen Sie es erneut.',

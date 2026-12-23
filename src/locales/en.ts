@@ -140,6 +140,7 @@ export const en = {
   'error.outOfMemory': 'There is not enough memory. Close other programs; if you use the Advanced model, switch to Standard.',
   'error.unsupportedCpu': 'This computer does not support audio transcription.',
   'error.engineFailed': 'Audio transcription stopped unexpectedly. Try again; if it keeps happening, reinstall OmniMark.',
+  'error.interrupted': 'The conversion stopped before this file was finished. Try again.',
   'error.downloadBusy': 'Another download is already running. Wait for it to finish or stop it first.',
   'download.network': 'The download failed. Check your internet connection and try again.',
   'download.diskSpace': 'Not enough disk space. Free up at least {size} and try again.',

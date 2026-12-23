@@ -141,6 +141,7 @@ const fr: Messages = {
   'error.outOfMemory': 'La mémoire est insuffisante. Fermez d’autres programmes ; si vous utilisez le modèle Avancé, passez au modèle Standard.',
   'error.unsupportedCpu': 'Cet ordinateur ne prend pas en charge la transcription audio.',
   'error.engineFailed': 'La transcription audio s’est arrêtée de façon inattendue. Réessayez ; si le problème persiste, réinstallez OmniMark.',
+  'error.interrupted': 'La conversion s’est arrêtée avant la fin de ce fichier. Réessayez.',
   'error.downloadBusy': 'Un autre téléchargement est déjà en cours. Attendez qu’il se termine ou arrêtez-le d’abord.',
   'download.network': 'Le téléchargement a échoué. Vérifiez votre connexion Internet et réessayez.',
   'download.diskSpace': 'Espace disque insuffisant. Libérez au moins {size} et réessayez.',

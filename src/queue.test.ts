@@ -85,11 +85,19 @@ describe('queue', () => {
     expect(s.items[0]).toMatchObject({ status: 'converting', progress: 0.3, error: undefined });
   });
 
-  it('endBatch stops the run without touching items', () => {
+  it('endBatch stops the run without touching waiting items', () => {
     let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf')]), ['/a.pdf']);
     s = endBatch(s);
     expect(s.running).toBe(false);
     expect(s.items[0].status).toBe('pending');
+  });
+
+  it('endBatch leaves no item converting, but a late result still counts', () => {
+    let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf')]), ['/a.pdf']);
+    s = endBatch(applyEvent(s, { event: 'fileStarted', data: { path: '/a.pdf' } }));
+    expect(s.items[0]).toMatchObject({ status: 'failed', error: { kind: 'interrupted' } });
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/a.md', warnings: [] } });
+    expect(s.items[0]).toMatchObject({ status: 'done', error: undefined });
   });
 
   it('failBatch stops the run and fails items that were mid-conversion', () => {

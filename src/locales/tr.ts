@@ -141,6 +141,7 @@ const tr: Messages = {
   'error.outOfMemory': 'Bellek yetmedi. Öteki programları kapatın; Gelişmiş modeli kullanıyorsanız Standart modele geçin.',
   'error.unsupportedCpu': 'Bu bilgisayar ses çevirisini desteklemiyor.',
   'error.engineFailed': 'Ses çevirisi beklenmedik biçimde durdu. Yeniden deneyin; sürerse OmniMark’ı yeniden kurun.',
+  'error.interrupted': 'Bu dosya bitmeden dönüştürme durdu. Yeniden deneyin.',
   'error.downloadBusy': 'Başka bir indirme sürüyor. Bitmesini bekleyin ya da önce onu durdurun.',
   'download.network': 'İndirme başarısız. İnternet bağlantınızı denetleyip yeniden deneyin.',
   'download.diskSpace': 'Diskte yeterli yer yok. En az {size} yer açıp yeniden deneyin.',

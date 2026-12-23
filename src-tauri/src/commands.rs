@@ -106,7 +106,10 @@ pub async fn convert(
             zip_output: settings.zip_output,
         };
         run_batch(&registry, &request, &cancel, &|event| {
-            let _ = on_event.send(event);
+            // Nobody is listening any more (the window is gone): do not work on for nothing.
+            if on_event.send(event).is_err() {
+                cancel.cancel();
+            }
         });
     })
     .await

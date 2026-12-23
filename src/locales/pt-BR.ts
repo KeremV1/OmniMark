@@ -141,6 +141,7 @@ const ptBR: Messages = {
   'error.outOfMemory': 'Não há memória suficiente. Feche outros programas; se você usa o modelo Avançado, mude para o Padrão.',
   'error.unsupportedCpu': 'Este computador não oferece suporte à transcrição de áudio.',
   'error.engineFailed': 'A transcrição de áudio parou inesperadamente. Tente de novo; se continuar acontecendo, reinstale o OmniMark.',
+  'error.interrupted': 'A conversão parou antes de terminar este arquivo. Tente de novo.',
   'error.downloadBusy': 'Outro download já está em andamento. Espere terminar ou pare-o primeiro.',
   'download.network': 'O download falhou. Verifique sua conexão com a internet e tente de novo.',
   'download.diskSpace': 'Não há espaço suficiente no disco. Libere pelo menos {size} e tente de novo.',

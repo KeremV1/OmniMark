@@ -32,6 +32,8 @@ export type ErrorKind =
   | 'outOfMemory'
   | 'unsupportedCpu'
   | 'engineFailed'
+  /** Set by the interface: the run ended without a result for the file. */
+  | 'interrupted'
   | 'busy'
   | 'downloadBusy'
   | 'invalidPath';

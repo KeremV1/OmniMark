@@ -20,12 +20,18 @@ All notable changes to OmniMark are listed here. The format follows
 - "Create Markdown" leaves finished files alone and converts only the rest. When only finished files are
   selected, the button says "Convert again".
 - A file that has no progress to report yet shows a moving bar instead of 0%.
+- Command-line tool: pdfium is no longer loaded from the current folder, which could hold files from
+  someone else. It is looked up next to the program and in the source folder; `--pdfium` still works.
 
 ### Fixed
 
 - Damaged or malicious `.xls` and `.ods` files that name very distant cells are refused instead of using up
   the memory or never ending.
 - Large CSV files and long PDF files can be cancelled while they are read.
+- One damaged value in the settings file no longer resets all settings, and a file that cannot be read
+  at all is kept as `settings.json.bad`.
+- A file no longer stays "converting" when a run ends unexpectedly.
+- Files with very long names are converted; the name of the output is shortened.
 - CSV files that start with many blank lines, or that use old Mac line ends, get the right columns.
 
 ## [0.3.0] - 2026-12-23
