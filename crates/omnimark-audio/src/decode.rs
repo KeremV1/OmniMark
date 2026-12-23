@@ -8,7 +8,7 @@ use omnimark_core::audio::{AudioError, AudioErrorKind};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::{FORMAT_ID_MP3, FORMAT_ID_WAVE};
+use symphonia::core::formats::well_known::{FORMAT_ID_FLAC, FORMAT_ID_MP3, FORMAT_ID_WAVE};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::{MetadataOptions, StandardTag};
@@ -260,7 +260,13 @@ impl Source {
             packet.trim_start.get()
         };
         let end = start + (packet.dur.get() + dropped) as f64 * self.stream.unit;
-        let position = *self.stream.position.get_or_insert(start);
+        // A FLAC file starts at zero; a recorded Ogg stream may start anywhere.
+        let first = if self.format.format_info().format == FORMAT_ID_FLAC {
+            0.0
+        } else {
+            start
+        };
+        let position = *self.stream.position.get_or_insert(first);
         // Symphonia cuts an MP3 at the stated length. That loses audio if the length is only an
         // estimate or belongs to the first of several joined files.
         if self.is_mp3() && (!self.exact_length || self.stream.end.is_some_and(|e| start >= e)) {
@@ -427,7 +433,15 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_end_is_reported() {
+    fn a_missing_start_or_end_is_reported() {
+        let flac = fixture("audio/count.flac");
+        let mut no_start = flac.clone();
+        let length = flac.len() as f64;
+        // The first frame, with its header, follows the metadata blocks.
+        overwrite(&mut no_start, 8_288.0 / length, 0.3);
+        let (seconds, _, damaged) = read("a.flac", &no_start);
+        near(seconds, SECONDS);
+        assert!(damaged);
         for (name, file) in INTACT.into_iter().filter(|(n, _)| !n.ends_with("m4a")) {
             let bytes = fixture(file);
             let (seconds, _, damaged) = read(name, &bytes[..bytes.len() * 7 / 10]);

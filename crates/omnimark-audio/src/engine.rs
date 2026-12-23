@@ -30,6 +30,11 @@ const NO_SPEECH: f32 = 0.95;
 /// gives 0.97 and more, noise mostly 0.7 and less.
 const SURE_SPEECH: f32 = 0.5;
 const SURE_LANGUAGE: f32 = 0.8;
+/// The same for a window as steady as noise, where the model is sometimes sure of a wrong one.
+const SURE_LANGUAGE_IN_NOISE: f32 = 0.9;
+/// Text for noise fills the whole 30 s that Whisper looks at. A sentence after a long pause has the
+/// pause in its segment, but ends when it is over.
+const SPARSE_MS: usize = 29_000;
 /// A segment of so many tokens with hardly a different one is the model caught in a loop.
 const LOOP_TOKENS: usize = 64;
 /// Progress of a piece for each window that is only looked at, in percent.
@@ -52,8 +57,13 @@ struct Language {
 }
 
 impl Language {
-    fn looked(&mut self, look: &Look) {
-        if !self.sure && look.no_speech < SURE_SPEECH && look.language_share >= SURE_LANGUAGE {
+    fn looked(&mut self, look: &Look, steady: bool) {
+        let enough = if steady {
+            SURE_LANGUAGE_IN_NOISE
+        } else {
+            SURE_LANGUAGE
+        };
+        if !self.sure && look.no_speech < SURE_SPEECH && look.language_share >= enough {
             self.code = get_lang_str(look.language);
             self.sure = self.code.is_some();
         }
@@ -163,7 +173,7 @@ impl Engine {
         // forward.
         for part in [window, &window[window.len() / 2..]] {
             let look = self.look_at(part)?;
-            self.language.looked(&look);
+            self.language.looked(&look, is_steady(window));
             let sound = look.sound(is_steady(window));
             if sound != Sound::Noise {
                 return Ok(sound);
@@ -295,10 +305,9 @@ fn with_margin(windows: &Range<usize>, length: usize) -> Range<usize> {
 }
 
 /// True for a few words that are said to take very long, such as "Thank you." for 30 s of noise.
-/// Even slow speech has more letters than two a second.
 fn is_sparse(segment: &Segment) -> bool {
     let length_ms = segment.end_ms.saturating_sub(segment.start_ms) as usize;
-    length_ms >= 10_000 && segment.text.chars().count() * 1000 < 2 * length_ms
+    length_ms >= SPARSE_MS && segment.text.chars().count() * 1000 < 2 * length_ms
 }
 
 /// True for text that only repeats itself, which Whisper makes of music and noise.
@@ -354,14 +363,17 @@ mod tests {
             look(0.8, "nn", 0.95),
             look(0.1, "nn", 0.7),
         ] {
-            language.looked(&unclear);
+            language.looked(&unclear, false);
         }
         assert_eq!(language.code, None);
         language.decoded(Some("ru"));
         language.decoded(Some("tr"));
         assert_eq!((language.code, language.sure), (Some("ru"), false));
-        language.looked(&look(0.01, "tr", 0.99));
-        language.looked(&look(0.01, "en", 0.99));
+        // Measured for noisy Russian speech.
+        language.looked(&look(0.0, "en", 0.82), true);
+        assert_eq!((language.code, language.sure), (Some("ru"), false));
+        language.looked(&look(0.01, "tr", 0.93), true);
+        language.looked(&look(0.01, "en", 0.99), false);
         assert_eq!((language.code, language.sure), (Some("tr"), true));
     }
 
@@ -395,6 +407,9 @@ mod tests {
         };
         assert!(sparse(29_980, "Thank you.") && sparse(29_980, "\u{a1}Suscr\u{ed}bete al canal!"));
         assert!(!sparse(2_000, "Thank you."));
+        // The pause before a sentence belongs to its segment.
+        assert!(!sparse(24_500, "Please do not forget to close the door."));
+        assert!(!sparse(26_900, "My mother is leaving the hospital today."));
         assert!(!sparse(30_000, &"slowly spoken words ".repeat(5)));
     }
 
