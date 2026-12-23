@@ -58,7 +58,7 @@ The app checks for new versions at startup and offers to install them; nothing i
 | Text | `.txt`, `.md`, `.markdown`, `.json`, `.jsonl`, `.csv` | Plain text; JSON as a code block; CSV as a Markdown table |
 | ZIP | `.zip` | Every supported file inside. Output as a folder with the same structure (default), one combined `.md`, or a `.zip` of Markdown files |
 
-Audio transcription is planned for a later version.
+Audio transcription is in development for version 0.3 and is not available yet.
 
 ## Installation
 
@@ -121,8 +121,12 @@ npm test                          # UI tests
 | --- | --- | --- |
 | 0.1 | Core converters and desktop app: PDF, Word, Excel, PowerPoint, HTML, CSV, text, JSON | ✅ |
 | 0.2 (this beta) | Image metadata and OCR, ZIP archives, 7 interface languages, automatic updates, installers for all platforms | ✅ |
-| 0.3 | Audio transcription (local, optional module) | Planned |
-| 1.0 | Signed installers, hardening and performance work | Planned |
+| 0.3 | Audio transcription on your own computer: an optional module with two speech models, Standard and Advanced, downloaded only when you choose one | In progress |
+| 0.4 | Hardening: damaged and very large files, edge cases | Planned |
+| 0.5 | Performance: speed and memory use | Planned |
+| 1.0 | Signed installers for Windows and macOS | Planned |
+
+Urgent fixes are released in between as small versions such as 0.3.1.
 
 ## Acknowledgements
 
