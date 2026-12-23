@@ -20,6 +20,7 @@ import {
   setSelected,
   startablePaths,
   visibleItems,
+  type QueueState,
 } from './queue';
 import type { FileEntry } from './api';
 
@@ -198,6 +199,16 @@ describe('audio rows', () => {
       ['unsupported', error, true],
       ['unsupported', undefined, false],
     ]);
+  });
+
+  it('has details for every finished item with warnings', () => {
+    const run = beginBatch(addEntries(emptyQueue(), [audio, { ...audio, path: '/a.pdf', kind: 'pdf' }]), ['/talk.mp3', '/a.pdf']);
+    const finish = (path: string, warnings: string[]) => (s: QueueState) =>
+      applyEvent(s, { event: 'fileFinished', data: { path, output: '/o.md', warnings, zip: null } });
+    const clean = finish('/a.pdf', [])(finish('/talk.mp3', [])(run));
+    expect(clean.items.map(hasDetails)).toEqual([false, false]);
+    const warned = finish('/a.pdf', ['Page 4: x'])(finish('/talk.mp3', ['y'])(run));
+    expect(warned.items.map(hasDetails)).toEqual([true, true]);
   });
 
   it('that are unsupported never ask for a model', () => {

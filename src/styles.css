@@ -408,8 +408,7 @@ kbd {
 }
 
 .list.compact .cell-kind,
-.list.compact .cell-size,
-.list.compact .warn-count {
+.list.compact .cell-size {
   display: none;
 }
 
@@ -560,8 +559,10 @@ kbd {
 }
 
 .warn-count {
-  color: var(--ink-3);
-  font-size: 12px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 .bar {

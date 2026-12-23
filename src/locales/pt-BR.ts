@@ -155,6 +155,7 @@ const ptBR: Messages = {
   'audio.installed': 'Instalado',
   'audio.notInstalled': 'Não instalado',
   'audio.noSpeech': 'Nenhuma fala foi detectada.',
+  'audio.incomplete': 'Não foi possível ler parte do áudio; a transcrição pode estar incompleta.',
 };
 
 export default ptBR;

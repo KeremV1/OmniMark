@@ -177,7 +177,7 @@ export function previewable(item: QueueItem): boolean {
 
 /** The details dialog has more to say about this item than its row. */
 export function hasDetails(item: QueueItem): boolean {
-  return item.error !== undefined;
+  return item.error !== undefined || item.warnings.length > 0;
 }
 
 export function counts(state: QueueState): { all: number; done: number; failed: number; pending: number } {

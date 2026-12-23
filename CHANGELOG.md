@@ -36,6 +36,8 @@ it needs macOS 11 or later.
 
 - Installing an update no longer interrupts a running conversion. The update is offered again when
   the work is done, and no new work starts while it is being installed.
+- The warnings of a converted file can be read: press the warning count in its row, or choose Details
+  in its menu.
 
 ## [0.2.1] - 2026-11-01
 

@@ -229,7 +229,8 @@ export function createList(actions: Actions): List {
           row.status.append(h('span', { class: 'muted' }, zipSummaryLabel(item.zip.converted, item.zip.skipped)));
         }
         if (item.warnings.length > 0) {
-          row.status.append(h('span', { class: 'warn-count' }, warningsLabel(item.warnings.length)));
+          const { path } = item;
+          row.status.append(h('button', { class: 'btn-link warn-count', type: 'button', onclick: () => actions.showDetails(path) }, warningsLabel(item.warnings.length)));
         }
         break;
       case 'failed': {
@@ -319,8 +320,9 @@ export function bindMenuDismissal(doc: EventTarget, win: EventTarget, signal: Ab
 function createMenu(actions: Actions, view: () => View | null, signal: AbortSignal): Menu {
   const showFile = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.showFile')) as HTMLButtonElement;
   const retry = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.retry')) as HTMLButtonElement;
+  const details = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.details')) as HTMLButtonElement;
   const remove = h('button', { class: 'menu-item', type: 'button', role: 'menuitem' }, t('action.removeFromList')) as HTMLButtonElement;
-  const el = h('div', { class: 'menu', role: 'menu', hidden: true }, showFile, retry, remove);
+  const el = h('div', { class: 'menu', role: 'menu', hidden: true }, showFile, details, retry, remove);
   document.body.append(el);
 
   let path: string | null = null;
@@ -338,6 +340,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
     const current = view();
     const queue = current?.queue;
     showFile.disabled = false;
+    details.hidden = !hasDetails(it);
     retry.disabled = !queue || queue.running || current.audio.updating !== null || startablePaths(queue, [it.path]).length === 0;
     remove.disabled = it.status === 'converting';
   }
@@ -355,7 +358,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
   }
 
   function enabledItems(): HTMLButtonElement[] {
-    return [showFile, retry, remove].filter((b) => !b.disabled);
+    return [showFile, details, retry, remove].filter((b) => !b.disabled && !b.hidden);
   }
 
   function open(p: string, a: HTMLElement): void {
@@ -392,6 +395,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
     close();
     if (it) actions.reveal(it.status === 'done' && it.output ? it.output : it.path);
   });
+  details.addEventListener('click', () => run((p) => actions.showDetails(p)));
   retry.addEventListener('click', () => run((p) => actions.convertPaths([p])));
   remove.addEventListener('click', () => run((p) => actions.removePath(p)));
 

@@ -155,6 +155,7 @@ const es: Messages = {
   'audio.installed': 'Instalado',
   'audio.notInstalled': 'No instalado',
   'audio.noSpeech': 'No se detectó voz.',
+  'audio.incomplete': 'No se pudo leer parte del audio; la transcripción puede estar incompleta.',
 };
 
 export default es;

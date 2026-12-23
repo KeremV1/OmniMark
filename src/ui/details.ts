@@ -1,6 +1,7 @@
 import { type MessageKey, t } from '../i18n';
 import type { QueueItem } from '../queue';
 import { h } from './dom';
+import { warningText } from './errors';
 
 /** Modal with the full error message and warnings of one item. Removes itself when closed. */
 export function openDetailsDialog(item: QueueItem): HTMLDialogElement {
@@ -12,7 +13,7 @@ export function openDetailsDialog(item: QueueItem): HTMLDialogElement {
 
   const warnings =
     item.warnings.length > 0
-      ? h('ul', { class: 'details-warnings' }, ...item.warnings.map((w) => h('li', {}, w)))
+      ? h('ul', { class: 'details-warnings' }, ...item.warnings.map((w) => h('li', {}, warningText(w))))
       : h('p', { class: 'muted' }, t('details.none'));
 
   const close = h('button', { class: 'btn btn-primary', type: 'submit', autofocus: true }, t('action.close'));

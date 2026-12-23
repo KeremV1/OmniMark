@@ -155,6 +155,7 @@ const ru: Messages = {
   'audio.installed': 'Установлена',
   'audio.notInstalled': 'Не установлена',
   'audio.noSpeech': 'Речь не обнаружена.',
+  'audio.incomplete': 'Часть аудио не удалось прочитать; расшифровка может быть неполной.',
 };
 
 export default ru;

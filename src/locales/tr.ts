@@ -155,6 +155,7 @@ const tr: Messages = {
   'audio.installed': 'Yüklü',
   'audio.notInstalled': 'Yüklü değil',
   'audio.noSpeech': 'Konuşma algılanmadı.',
+  'audio.incomplete': 'Sesin bir bölümü okunamadı; metin eksik olabilir.',
 };
 
 export default tr;

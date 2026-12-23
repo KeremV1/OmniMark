@@ -154,6 +154,7 @@ export const en = {
   'audio.installed': 'Installed',
   'audio.notInstalled': 'Not installed',
   'audio.noSpeech': 'No speech was detected.',
+  'audio.incomplete': 'Some of the audio could not be read; the transcript may be incomplete.',
 } as const;
 
 export type MessageKey = keyof typeof en;
