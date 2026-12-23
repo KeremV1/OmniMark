@@ -24,17 +24,32 @@ case "$(uname -s)" in
     esac
     lipo -info "$lib"
     lipo -info "$helper"
-    # These functions exist only since macOS 13.3 (see crates/omnimark-audio/cmake/engine-flags.cmake).
-    if nm -u "$helper" | grep NEWLAPACK; then
-      echo "the speech engine would crash on macOS before 13.3" >&2
-      exit 1
+    case "${1:-}" in
+      x86_64-*) arch=x86_64 ;;
+      aarch64-*) arch=arm64 ;;
+      *) arch= ;;
+    esac
+    if [ -n "$arch" ]; then
+      for file in "$lib" "$helper"; do
+        lipo "$file" -verify_arch "$arch" || { echo "$file is not built for $arch" >&2; exit 1; }
+      done
     fi
+    # These functions exist only since macOS 13.3 (see crates/omnimark-audio/cmake/engine-flags.cmake).
+    symbols=$(nm -u "$helper")
+    case "$symbols" in
+      '') echo "nm shows no imports of the speech engine" >&2; exit 1 ;;
+      *NEWLAPACK*) echo "the speech engine would crash on macOS before 13.3" >&2; exit 1 ;;
+    esac
     "$helper" --version
     ;;
   Linux)
     dir=$(mktemp -d)
     dpkg-deb -x "$BUNDLE"/deb/*.deb "$dir"
     "$dir/usr/bin/omnimark-transcriber" --version
+    appimage=$(ls "$PWD/$BUNDLE"/appimage/*.AppImage)
+    # Unpacks into squashfs-root in the current folder; running it directly would need FUSE.
+    (cd "$dir" && "$appimage" --appimage-extract >/dev/null)
+    "$dir/squashfs-root/usr/bin/omnimark-transcriber" --version
     ;;
   *)
     setup=$(ls "$BUNDLE"/nsis/*-setup.exe)
@@ -42,6 +57,16 @@ case "$(uname -s)" in
     echo "installer: $size bytes"
     [ "$size" -lt 15000000 ] || { echo "the installer is over 15 MB" >&2; exit 1; }
     MSYS_NO_PATHCONV=1 "$setup" /S '/D=C:\omnimark-check'
-    /c/omnimark-check/omnimark-transcriber.exe --version
+    helper=/c/omnimark-check/omnimark-transcriber.exe
+    "$helper" --version
+    # Users may not have the Visual C++ runtime.
+    vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+    dumpbin=$("$vswhere" -latest -products '*' -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | tr -d '\r' | tail -n 1)
+    imports=$(MSYS_NO_PATHCONV=1 "$dumpbin" /nologo /dependents "$(cygpath -w "$helper")" | tr '[:upper:]' '[:lower:]')
+    case "$imports" in
+      *msvcp*|*vcruntime*) echo "the speech engine needs the Visual C++ runtime" >&2; exit 1 ;;
+      *kernel32.dll*) echo "the speech engine needs no Visual C++ runtime" ;;
+      *) echo "dumpbin shows no imports of the speech engine" >&2; exit 1 ;;
+    esac
     ;;
 esac

@@ -3,7 +3,6 @@
 # Needs CMake and libclang (LLVM): see CONTRIBUTING.md.
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-Set-Location $Root
 
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue) -and -not $env:CMAKE) {
     # Visual Studio Build Tools ship a CMake that is not on PATH.
@@ -16,15 +15,23 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue) -and -not $env:CMAKE)
 
 # The static C runtime spares users a separate Visual C++ installation. The flag forces a rebuild
 # of every crate, so this build has its own target folder.
-$env:RUSTFLAGS = '-C target-feature=+crt-static'
-cargo build --release -p omnimark-audio --target-dir target/helper
-if ($LASTEXITCODE -ne 0) { throw 'building the speech engine failed' }
+$OldRustFlags = $env:RUSTFLAGS
+Push-Location $Root
+try {
+    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    cargo build --release -p omnimark-audio --target-dir target/helper
+    if ($LASTEXITCODE -ne 0) { throw 'building the speech engine failed' }
 
-$Out = Join-Path $Root 'src-tauri\binaries'
-New-Item -ItemType Directory -Force $Out | Out-Null
-$Target = (rustc --print host-tuple).Trim()
-$Dest = Join-Path $Out "omnimark-transcriber-$Target.exe"
-Copy-Item 'target\helper\release\omnimark-audio.exe' $Dest -Force
-& $Dest --version
-if ($LASTEXITCODE -ne 0) { throw 'the speech engine does not start' }
-Write-Host "speech engine ready: $Dest"
+    $Out = Join-Path $Root 'src-tauri\binaries'
+    New-Item -ItemType Directory -Force $Out | Out-Null
+    $Target = (rustc --print host-tuple).Trim()
+    $Dest = Join-Path $Out "omnimark-transcriber-$Target.exe"
+    Copy-Item 'target\helper\release\omnimark-audio.exe' $Dest -Force
+    & $Dest --version
+    if ($LASTEXITCODE -ne 0) { throw 'the speech engine does not start' }
+    Write-Host "speech engine ready: $Dest"
+} finally {
+    # For anyone who runs this from an open PowerShell window.
+    $env:RUSTFLAGS = $OldRustFlags
+    Pop-Location
+}

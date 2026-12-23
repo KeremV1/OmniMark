@@ -23,6 +23,9 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Cargo does not rebuild whisper.cpp when its flags change, so they are part of the key.
+          key: ${{ hashFiles('.cargo/config.toml', 'crates/omnimark-audio/cmake/**') }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
