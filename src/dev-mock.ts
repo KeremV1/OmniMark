@@ -101,7 +101,7 @@ async function fakeConvert(files: string[], channel: Channel<ConvertEvent>): Pro
       }
       if (path.endsWith('.pptx')) {
         // Stays mid-conversion so screenshots show a progress bar and the Cancel button.
-        for (const f of [0.2, 0.41, 0.62]) {
+        for (const f of startScenario === 'waiting' ? [] : [0.2, 0.41, 0.62]) {
           await wait(40);
           send({ event: 'progress', data: { path, fraction: f } });
         }
@@ -276,6 +276,7 @@ export function runScenario(actions: Actions): void {
     }
     if (scenario === 'audio-download') setTimeout(() => dialog?.close(), 200);
     if (scenario === 'details') actions.showDetails(SAMPLES[4].path);
+    if (scenario === 'warnings') actions.showDetails(SAMPLES[0].path);
     if (scenario === 'menu') document.querySelectorAll<HTMLButtonElement>('.row:not(.row-head) .btn-icon')[0]?.click();
   }, 600);
 }
