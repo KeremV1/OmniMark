@@ -19,7 +19,6 @@ encoding_rs = "0.8.42"
 cfb = "0.14.0"
 zip = { version = "9.0.3", default-features = false, features = ["deflate"] }
 quick-xml = "0.42.0"
-csv = "1.4.0"
 htmd = "0.5.5"
 calamine = { version = "0.36.1", features = ["chrono"] }
 pdfium-render = "0.9.4"
