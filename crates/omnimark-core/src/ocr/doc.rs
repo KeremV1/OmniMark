@@ -94,17 +94,14 @@ impl DocumentOcr {
         let (engine, language) = (&self.engine, &self.language);
         let (answers, read) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
         in_parallel(threads, &todo, |image| {
-            if cancel.is_cancelled() {
+            let answer = engine.recognize_unless_cancelled(image, language, cancel);
+            if answer == Err(OcrError::Cancelled) {
                 return;
             }
-            let answer = (
-                OcrCache::pixel_key(image),
-                engine.recognize(image, language),
-            );
             answers
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .push(answer);
+                .push((OcrCache::pixel_key(image), answer));
             on_read(read.fetch_add(1, Ordering::Relaxed) + 1);
         });
         self.prepared = answers

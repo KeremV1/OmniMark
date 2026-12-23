@@ -148,6 +148,7 @@ const fr: Messages = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Transforme la parole des enregistrements en texte, sur cet ordinateur. Le modèle est téléchargé une seule fois, puis fonctionne hors ligne.',
   'settings.gpu': 'Utiliser la carte graphique ({name})',
+  'settings.gpuUnnamed': 'Utiliser la carte graphique',
   'settings.gpuHint': 'Beaucoup plus rapide, surtout avec le modèle Avancé. En cas de problème avec la carte, le processeur prend le relais.',
   'settings.gpuExperimental': 'Expérimental sur ce système ; dites-nous si cela fonctionne chez vous.',
   'audio.standard': 'Standard',

@@ -37,6 +37,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if std::env::args().any(|a| a == GPU_ARG) {
+        exit_with_the_app();
         return match graphics_card() {
             Ok(Some((_, name))) => {
                 println!("{name}");
@@ -80,11 +81,16 @@ fn read_request() -> Result<Request, AudioError> {
     if request.protocol != PROTOCOL_VERSION {
         return Err(bad("different protocol version".into()));
     }
+    exit_with_the_app();
+    Ok(request)
+}
+
+/// The app keeps stdin open as long as it needs this program.
+fn exit_with_the_app() {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
-        std::process::exit(1);
+        std::process::exit(2);
     });
-    Ok(request)
 }
 
 fn run(request: &Request) -> Result<(), AudioError> {

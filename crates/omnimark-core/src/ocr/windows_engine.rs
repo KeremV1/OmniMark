@@ -9,6 +9,7 @@ use windows::Media::Ocr::OcrEngine as WinOcr;
 use windows::Storage::Streams::DataWriter;
 
 use super::{OcrEngine, OcrError, OcrImage, OcrLanguage};
+use crate::cancel::CancelToken;
 
 /// Windows reads one image on one core. More than this at once gains little and costs memory.
 const MOST_AT_ONCE: usize = 4;
@@ -144,18 +145,9 @@ fn fit_within(width: u32, height: u32, max: u32) -> (u32, u32) {
     (scaled(width), scaled(height))
 }
 
-impl OcrEngine for WindowsEngine {
-    fn name(&self) -> &'static str {
-        "windows"
-    }
-
-    fn parallel(&self) -> usize {
-        self.at_once
-    }
-
-    fn recognize(&self, image: &OcrImage, language: &OcrLanguage) -> Result<String, OcrError> {
+impl WindowsEngine {
+    fn read(&self, image: &OcrImage, language: &OcrLanguage) -> Result<String, OcrError> {
         let failed = |e: windows::core::Error| OcrError::Engine(e.to_string());
-        let _place = self.places.take();
         let max = WinOcr::MaxImageDimension().map_err(failed)?;
         let engine = self.engine_for(*language)?;
         let (width, height) = fit_within(image.width(), image.height(), max);
@@ -195,6 +187,34 @@ impl OcrEngine for WindowsEngine {
             lines.push(line.Text().map_err(failed)?.to_string_lossy());
         }
         Ok(lines.join("\n"))
+    }
+}
+
+impl OcrEngine for WindowsEngine {
+    fn name(&self) -> &'static str {
+        "windows"
+    }
+
+    fn parallel(&self) -> usize {
+        self.at_once
+    }
+
+    fn recognize(&self, image: &OcrImage, language: &OcrLanguage) -> Result<String, OcrError> {
+        let _place = self.places.take();
+        self.read(image, language)
+    }
+
+    fn recognize_unless_cancelled(
+        &self,
+        image: &OcrImage,
+        language: &OcrLanguage,
+        cancel: &CancelToken,
+    ) -> Result<String, OcrError> {
+        let _place = self.places.take();
+        if cancel.is_cancelled() {
+            return Err(OcrError::Cancelled);
+        }
+        self.read(image, language)
     }
 }
 

@@ -148,6 +148,7 @@ const es: Messages = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Convierte en texto la voz de las grabaciones, en este equipo. El modelo se descarga una vez y luego funciona sin conexión.',
   'settings.gpu': 'Usar la tarjeta gráfica ({name})',
+  'settings.gpuUnnamed': 'Usar la tarjeta gráfica',
   'settings.gpuHint': 'Mucho más rápido, sobre todo con el modelo Avanzado. Si la tarjeta falla, continúa el procesador.',
   'settings.gpuExperimental': 'Experimental en este sistema; cuéntanos cómo te funciona.',
   'audio.standard': 'Estándar',

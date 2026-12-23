@@ -21,8 +21,8 @@ pub struct AppState {
     /// Where downloaded OCR and speech models live (`<app local data>/models`).
     pub models_root: std::path::PathBuf,
     pub downloading: Mutex<Option<omnimark_core::CancelToken>>,
-    /// Name of the graphics card for audio, once looked for.
-    pub gpu: Arc<std::sync::OnceLock<Option<String>>>,
+    /// The graphics card for audio, once looked for.
+    pub gpu: Arc<std::sync::OnceLock<omnimark_core::audio::GpuState>>,
 }
 
 /// Dependencies log at Warn and the app at Info. The HTML parser crates are silenced: at

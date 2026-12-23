@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::protocol::{Reply, Request, GPU_ARG, PROTOCOL_VERSION};
 use super::{AudioError, AudioErrorKind, Transcriber, Transcript};
@@ -24,6 +24,7 @@ pub const GPU_HELPER_ENV: &str = "OMNIMARK_AUDIO_GPU_HELPER";
 const GPU_SILENCE: Duration = Duration::from_secs(120);
 /// For the question whether there is a card.
 const GPU_ANSWER: Duration = Duration::from_secs(20);
+const GPU_END: Duration = Duration::from_secs(5);
 
 /// The bundled name first, then the name `cargo build` produces.
 fn helper_file_names() -> [String; 2] {
@@ -75,16 +76,38 @@ fn has_graphics_library() -> bool {
     true
 }
 
-/// Name of the graphics card `helper` would use; `None` if there is none or it does not work.
-pub fn gpu_name(helper: &Path) -> Option<String> {
+/// What a helper for graphics cards says about this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GpuState {
+    NoCard,
+    Card(String),
+    /// The helper did not start, crashed or hangs, which is often the driver's fault.
+    Broken,
+}
+
+pub fn gpu_state(helper: &Path) -> GpuState {
+    ask_for_card(helper).unwrap_or(GpuState::Broken)
+}
+
+fn ask_for_card(helper: &Path) -> Option<GpuState> {
     let mut command = quiet(helper);
-    command.arg(GPU_ARG).stdin(Stdio::null());
-    let mut running = Running(command.spawn().ok()?);
-    let lines = read_lines(running.0.stdout.take()?);
-    let name = lines.recv_timeout(GPU_ANSWER).ok()?.ok()?;
-    let name = name.trim();
-    // The name counts only if the helper also ends well.
-    (!name.is_empty() && running.0.wait().ok()?.success()).then(|| name.to_string())
+    // The helper exits by itself when this pipe closes.
+    command.arg(GPU_ARG).stdin(Stdio::piped());
+    let mut running = Running(Some(command.spawn().ok()?));
+    let _stdin = running.child().stdin.take();
+    let lines = read_lines(running.child().stdout.take()?);
+    match lines.recv_timeout(GPU_ANSWER) {
+        Ok(line) => {
+            let name = line.ok()?.trim().to_string();
+            // The name counts only if the helper also ends well.
+            (!name.is_empty() && running.exit_code(GPU_END)? == 0).then_some(GpuState::Card(name))
+        }
+        Err(RecvTimeoutError::Timeout) => None,
+        // It said nothing: without a card it ends with 1, after a crash with something else.
+        Err(RecvTimeoutError::Disconnected) => {
+            (running.exit_code(GPU_END)? == 1).then_some(GpuState::NoCard)
+        }
+    }
 }
 
 /// No console window, no messages of the engine.
@@ -134,13 +157,39 @@ fn is_about_the_file(error: &AudioError) -> bool {
     }
 }
 
-/// Kills and reaps the helper on every way out.
-struct Running(Child);
+/// Ends the helper on every way out. `None` once it is gone.
+struct Running(Option<Child>);
+
+impl Running {
+    fn child(&mut self) -> &mut Child {
+        self.0.as_mut().expect("the helper runs")
+    }
+
+    /// Waits for the end: the exit code, -1 after a signal, or `None` if it does not end in time.
+    fn exit_code(&mut self, limit: Duration) -> Option<i32> {
+        let pause = POLL / 10;
+        for _ in 0..=limit.as_millis() / pause.as_millis() {
+            if let Ok(Some(status)) = self.child().try_wait() {
+                self.0 = None;
+                return Some(status.code().unwrap_or(-1));
+            }
+            std::thread::sleep(pause);
+        }
+        None
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let Some(child) = &mut self.0 else { return };
+        let _ = child.kill();
+        // Usually gone at once. One that is stuck in a graphics driver may take its time, and nobody
+        // should wait for that.
+        if self.exit_code(Duration::from_secs(1)).is_none() {
+            if let Some(mut child) = self.0.take() {
+                std::thread::spawn(move || child.wait());
+            }
+        }
     }
 }
 
@@ -167,6 +216,8 @@ impl Transcriber for HelperTranscriber {
                 match run(helper, &request, Some(GPU_SILENCE), cancel, progress) {
                     Err(error) if !is_about_the_file(&error) => {
                         self.gpu_failed.store(true, Ordering::Relaxed);
+                        // The processor starts from the beginning.
+                        progress(0.0);
                         // A computer without a card is nothing to report.
                         let no_card = AudioErrorKind::Gpu;
                         gpu_failed =
@@ -198,10 +249,10 @@ fn run(
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| helper_error(format!("the audio helper did not start: {e}")))?;
-    let mut running = Running(child);
+    let mut running = Running(Some(child));
     // Kept open until the end: the helper exits by itself when this pipe closes.
-    let mut stdin = running.0.stdin.take().expect("stdin is piped");
-    let stdout = running.0.stdout.take().expect("stdout is piped");
+    let mut stdin = running.child().stdin.take().expect("stdin is piped");
+    let stdout = running.child().stdout.take().expect("stdout is piped");
     stdin
         .write_all(line.as_bytes())
         .and_then(|()| stdin.flush())
@@ -249,7 +300,8 @@ fn collect(
 ) -> Result<Transcript, AudioError> {
     let mut transcript = Transcript::default();
     let mut greeted = false;
-    let mut last_sign = Instant::now();
+    // Counted in polls, because a clock would go on while the computer sleeps.
+    let mut silent = Duration::ZERO;
     loop {
         if cancel.is_cancelled() {
             return Err(AudioError::Cancelled);
@@ -257,7 +309,8 @@ fn collect(
         let line = match lines.recv_timeout(POLL) {
             Ok(Ok(line)) => line,
             Err(RecvTimeoutError::Timeout) => {
-                if silence.is_some_and(|limit| last_sign.elapsed() >= limit) {
+                silent += POLL;
+                if silence.is_some_and(|limit| silent >= limit) {
                     return Err(helper_error("the audio helper does not answer"));
                 }
                 continue;
@@ -267,7 +320,7 @@ fn collect(
                 return Err(helper_error("the audio helper stopped unexpectedly"))
             }
         };
-        last_sign = Instant::now();
+        silent = Duration::ZERO;
         let reply: Reply = serde_json::from_str(&line)
             .map_err(|_| helper_error("the audio helper sent an unreadable reply"))?;
         match reply {
@@ -401,7 +454,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(locate_gpu_helper(None, dir.path()), None);
         assert_eq!(locate_gpu_helper(Some("missing".into()), dir.path()), None);
-        assert_eq!(gpu_name(Path::new("does-not-exist")), None);
+        assert_eq!(gpu_state(Path::new("does-not-exist")), GpuState::Broken);
         let suffix = std::env::consts::EXE_SUFFIX;
         let bundled = dir.path().join(format!("omnimark-transcriber-gpu{suffix}"));
         std::fs::write(&bundled, "").unwrap();

@@ -3,8 +3,8 @@
 use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 
-use omnimark_core::audio::cpu_supported;
 use omnimark_core::audio::models::{choose_model, AudioModel};
+use omnimark_core::audio::{cpu_supported, GpuState};
 use omnimark_core::download::{DownloadError, DownloadProgress};
 use omnimark_core::ocr::models::{fetch_ocrs, ocrs_download_size};
 use omnimark_core::ocr::{availability, build_engine, select, Availability, EngineKind, OcrChoice};
@@ -733,15 +733,15 @@ pub fn delete_audio_model(
     remove_audio_model(&state, model)
 }
 
-/// The graphics card that can transcribe; `None` without one. Looked for once per start, off the
+/// The graphics card for audio; `None` without one. Looked for once per start, off the
 /// UI thread.
 #[tauri::command]
 pub async fn audio_gpu(state: State<'_, AppState>) -> Result<Option<AudioGpu>, AppError> {
     let found = state.gpu.clone();
-    let name = tauri::async_runtime::spawn_blocking(move || found.get_or_init(find_gpu).clone())
+    let card = tauri::async_runtime::spawn_blocking(move || found.get_or_init(find_gpu).clone())
         .await
-        .unwrap_or_default();
-    Ok(name.map(|name| AudioGpu::new(name, &current_settings(&state).audio)))
+        .unwrap_or(GpuState::Broken);
+    Ok(AudioGpu::new(card, &current_settings(&state).audio))
 }
 
 #[tauri::command]

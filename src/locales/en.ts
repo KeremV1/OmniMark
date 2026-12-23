@@ -147,6 +147,7 @@ export const en = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Turns the speech in recordings into text on this computer. The model is downloaded once, then works offline.',
   'settings.gpu': 'Use the graphics card ({name})',
+  'settings.gpuUnnamed': 'Use the graphics card',
   'settings.gpuHint': 'Much faster, especially with the Advanced model. If the card has a problem, the processor takes over.',
   'settings.gpuExperimental': 'Experimental on this system; please report how it works for you.',
   'audio.standard': 'Standard',

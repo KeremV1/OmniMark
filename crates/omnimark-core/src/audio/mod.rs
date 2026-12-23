@@ -10,7 +10,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use process::{
-    gpu_name, locate_gpu_helper, locate_helper, HelperTranscriber, GPU_HELPER_ENV, HELPER_ENV,
+    gpu_state, locate_gpu_helper, locate_helper, GpuState, HelperTranscriber, GPU_HELPER_ENV,
+    HELPER_ENV,
 };
 pub use protocol::{AudioErrorKind, Segment};
 

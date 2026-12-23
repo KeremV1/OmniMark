@@ -148,6 +148,7 @@ const de: Messages = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Wandelt Sprache in Aufnahmen auf diesem Computer in Text um. Das Modell wird einmal heruntergeladen und funktioniert dann offline.',
   'settings.gpu': 'Grafikkarte verwenden ({name})',
+  'settings.gpuUnnamed': 'Grafikkarte verwenden',
   'settings.gpuHint': 'Deutlich schneller, vor allem mit dem Modell „Erweitert“. Bei Problemen mit der Karte übernimmt der Prozessor.',
   'settings.gpuExperimental': 'Auf diesem System noch experimentell; Rückmeldungen sind willkommen.',
   'audio.standard': 'Standard',

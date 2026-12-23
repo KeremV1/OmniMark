@@ -58,7 +58,7 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
     return { radio, meta, download, remove, stop, progress, progressText, progressRow, el };
   });
 
-  // Shown once a usable graphics card is known.
+  // Shown once a graphics card is known.
   const gpuBox = h('input', { type: 'checkbox', id: 'audio-gpu', 'aria-describedby': 'audio-gpu-hint', onchange: () => void changeGpu() }) as HTMLInputElement;
   const gpuName = h('span', {});
   const gpuHint = h('small', { class: 'hint', id: 'audio-gpu-hint' });
@@ -68,7 +68,7 @@ export function createAudioSection(store: AudioStore, showError: (text: string |
     const gpu = await audioGpu().catch(() => null);
     if (!gpu) return;
     gpuBox.checked = gpu.enabled;
-    setText(gpuName, t('settings.gpu', { name: gpu.name }));
+    setText(gpuName, gpu.name === null ? t('settings.gpuUnnamed') : t('settings.gpu', { name: gpu.name }));
     setText(gpuHint, [t('settings.gpuHint'), gpu.experimental ? t('settings.gpuExperimental') : ''].filter(Boolean).join(' '));
     gpuRow.hidden = false;
   }

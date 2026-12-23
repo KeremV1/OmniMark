@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use omnimark_core::audio::models::{choose_model, AudioModel};
 use omnimark_core::audio::{
-    gpu_name, locate_gpu_helper, locate_helper, AudioOptions, HelperTranscriber, GPU_HELPER_ENV,
-    HELPER_ENV,
+    gpu_state, locate_gpu_helper, locate_helper, AudioOptions, GpuState, HelperTranscriber,
+    GPU_HELPER_ENV, HELPER_ENV,
 };
 use serde::Serialize;
 
@@ -46,19 +46,26 @@ impl AudioStatus {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioGpu {
-    pub name: String,
+    /// `None` when the driver does not answer. The option stays, so that it can be turned off.
+    pub name: Option<String>,
     pub enabled: bool,
     /// Not tried out on this system yet.
     pub experimental: bool,
 }
 
 impl AudioGpu {
-    pub fn new(name: String, settings: &AudioSettings) -> Self {
-        Self {
+    /// `None` without a card: then there is nothing to choose.
+    pub fn new(state: GpuState, settings: &AudioSettings) -> Option<Self> {
+        let name = match state {
+            GpuState::NoCard => return None,
+            GpuState::Card(name) => Some(name),
+            GpuState::Broken => None,
+        };
+        Some(Self {
             name,
             enabled: settings.gpu_enabled(),
             experimental: GPU_IS_EXPERIMENTAL,
-        }
+        })
     }
 }
 
@@ -74,10 +81,10 @@ fn gpu_helper() -> Option<PathBuf> {
     locate_gpu_helper(std::env::var_os(GPU_HELPER_ENV), &program_folder())
 }
 
-/// Name of the usable graphics card. Starts the helper, which wakes up the card: only for the
-/// settings dialog, not at the start of the app.
-pub fn find_gpu() -> Option<String> {
-    gpu_name(&gpu_helper()?)
+/// Starts the helper, which wakes up the graphics card: only for the settings dialog, not at the
+/// start of the app.
+pub fn find_gpu() -> GpuState {
+    gpu_helper().map_or(GpuState::NoCard, |helper| gpu_state(&helper))
 }
 
 /// The speech engine for one batch; `None` without a model, so audio files ask for one.
@@ -125,6 +132,19 @@ pub(crate) mod tests {
         install(dir.path(), AudioModel::Standard);
         let advanced = Some(AudioModel::Advanced);
         assert_eq!(status(advanced), expected(true, Some("standard")));
+    }
+
+    #[test]
+    fn the_graphics_card_can_be_turned_off_unless_there_is_none() {
+        let settings = AudioSettings {
+            gpu: Some(true),
+            ..AudioSettings::default()
+        };
+        let shown = |state| AudioGpu::new(state, &settings).map(|gpu| (gpu.name, gpu.enabled));
+        assert_eq!(shown(GpuState::NoCard), None);
+        assert_eq!(shown(GpuState::Broken), Some((None, true)));
+        let card = GpuState::Card("Card".into());
+        assert_eq!(shown(card), Some((Some("Card".into()), true)));
     }
 
     #[test]

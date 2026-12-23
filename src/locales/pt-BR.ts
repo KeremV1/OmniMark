@@ -148,6 +148,7 @@ const ptBR: Messages = {
   'settings.audio': 'Áudio',
   'settings.audioHint': 'Transforma a fala das gravações em texto neste computador. O modelo é baixado uma vez e depois funciona sem internet.',
   'settings.gpu': 'Usar a placa de vídeo ({name})',
+  'settings.gpuUnnamed': 'Usar a placa de vídeo',
   'settings.gpuHint': 'Muito mais rápido, principalmente com o modelo Avançado. Se a placa falhar, o processador assume.',
   'settings.gpuExperimental': 'Experimental neste sistema; conte para nós como funcionou.',
   'audio.standard': 'Padrão',

@@ -239,7 +239,7 @@ fn cancel_stops_the_helper() {
     let helper = dir
         .path()
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-    std::fs::copy(HELPER, &helper).unwrap();
+    std::fs::copy(self::helper(), &helper).unwrap();
     let audio = dir.path().join("long.wav");
     write_wav(&audio, &speech().repeat(10));
     let cancel = CancelToken::new();
@@ -263,7 +263,7 @@ fn the_helper_exits_when_the_app_is_gone() {
     let dir = tempfile::tempdir().unwrap();
     let audio = dir.path().join("long.wav");
     write_wav(&audio, &speech().repeat(10));
-    let mut child = Command::new(HELPER)
+    let mut child = Command::new(helper())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

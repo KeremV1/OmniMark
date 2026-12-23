@@ -148,6 +148,7 @@ const tr: Messages = {
   'settings.audio': 'Ses',
   'settings.audioHint': 'Kayıtlardaki konuşmayı bu bilgisayarda yazıya döker. Model bir kez iner, sonra internetsiz çalışır.',
   'settings.gpu': 'Ekran kartını kullan ({name})',
+  'settings.gpuUnnamed': 'Ekran kartını kullan',
   'settings.gpuHint': 'Özellikle Gelişmiş modelde çok daha hızlıdır. Kartta sorun çıkarsa işlemci devralır.',
   'settings.gpuExperimental': 'Bu sistemde deneyseldir; nasıl çalıştığını bize bildirebilirsiniz.',
   'audio.standard': 'Standart',

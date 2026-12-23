@@ -9,6 +9,8 @@ use whisper_rs::whisper_rs_sys as sys;
 pub struct Gpu {
     /// Position among the graphics devices, the way Whisper counts them.
     pub index: i32,
+    /// Position among all devices.
+    device: usize,
     pub name: String,
 }
 
@@ -37,15 +39,34 @@ pub fn find() -> Option<Gpu> {
             (kind, name.to_string_lossy().trim().to_string())
         })
     };
-    first_card(devices)
+    first_card(devices).filter(works)
+}
+
+/// Whisper quietly uses the processor if the card does not start.
+fn works(gpu: &Gpu) -> bool {
+    // SAFETY: the device comes from ggml's list; what was started is freed again.
+    unsafe {
+        let device = sys::ggml_backend_dev_get(gpu.device);
+        let backend = sys::ggml_backend_dev_init(device, std::ptr::null());
+        if backend.is_null() {
+            return false;
+        }
+        sys::ggml_backend_free(backend);
+    }
+    true
 }
 
 fn first_card(devices: impl Iterator<Item = (Kind, String)>) -> Option<Gpu> {
     devices
-        .filter(|(kind, _)| *kind != Kind::Other)
+        .enumerate()
+        .filter(|(_, (kind, _))| *kind != Kind::Other)
         .zip(0..)
-        .find(|((kind, _), _)| *kind == Kind::Card)
-        .map(|((_, name), index)| Gpu { index, name })
+        .find(|((_, (kind, _)), _)| *kind == Kind::Card)
+        .map(|((device, (_, name)), index)| Gpu {
+            index,
+            device,
+            name,
+        })
 }
 
 #[cfg(test)]
@@ -57,10 +78,10 @@ mod tests {
         use Kind::{Card, Integrated, Other};
         let find = |kinds: &[Kind]| {
             let devices = kinds.iter().enumerate().map(|(i, k)| (*k, i.to_string()));
-            first_card(devices).map(|gpu| (gpu.index, gpu.name))
+            first_card(devices).map(|gpu| (gpu.index, gpu.device, gpu.name))
         };
-        assert_eq!(find(&[Other, Card, Card]), Some((0, "1".into())));
-        assert_eq!(find(&[Integrated, Other, Card]), Some((1, "2".into())));
+        assert_eq!(find(&[Other, Card, Card]), Some((0, 1, "1".into())));
+        assert_eq!(find(&[Integrated, Other, Card]), Some((1, 2, "2".into())));
         assert_eq!(find(&[Integrated, Other]), None);
         assert_eq!(find(&[]), None);
     }

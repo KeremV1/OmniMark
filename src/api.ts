@@ -105,7 +105,8 @@ export interface AudioStatus {
 
 /** The graphics card that can transcribe (`audio_gpu`). */
 export interface AudioGpu {
-  name: string;
+  /** `null` when the driver does not answer. */
+  name: string | null;
   enabled: boolean;
   /** Not tried out on this system yet. */
   experimental: boolean;

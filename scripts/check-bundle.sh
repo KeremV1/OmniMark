@@ -110,8 +110,8 @@ case "$(uname -s)" in
     }
     check_imports "$helper"
     if [ -n "$GPU" ]; then
-      # Not started: the runner has no vulkan-1.dll, which comes with graphics drivers.
       gpu=/c/omnimark-check/omnimark-transcriber-gpu.exe
+      "$gpu" --version
       check_imports "$gpu"
       case "$(imports_of "$gpu")" in
         *vulkan-1.dll*) ;;

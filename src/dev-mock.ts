@@ -232,7 +232,7 @@ export function installDevMock(): void {
           activeModel = args.model as AudioModel;
           return audioStatus();
         case 'audio_gpu':
-          return { name: 'NVIDIA GeForce RTX 4050 Laptop GPU', enabled: true, experimental: false };
+          return { name: 'Example Graphics 3000', enabled: true, experimental: false };
         case 'set_audio_gpu':
           return null;
         case 'delete_audio_model':
