@@ -60,7 +60,7 @@ fn converts_a_text_file_and_never_overwrites() {
 }
 
 #[test]
-fn pdf_uses_vendor_pdfium_from_the_current_dir_by_default() {
+fn pdfium_is_never_loaded_from_the_current_folder() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let vendored = root
         .join("vendor/pdfium")
@@ -69,9 +69,14 @@ fn pdf_uses_vendor_pdfium_from_the_current_dir_by_default() {
         eprintln!("skipped: run scripts/fetch-pdfium first");
         return;
     }
+    // Loading this file would fail, so a successful conversion used the library of the build.
+    let downloads = tempfile::tempdir().unwrap();
+    let planted = downloads.path().join("vendor/pdfium");
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::write(planted.join(vendored.file_name().unwrap()), "planted").unwrap();
     let out = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnimark"))
-        .current_dir(&root)
+        .current_dir(downloads.path())
         .env_remove("OMNIMARK_PDFIUM_PATH")
         .args(["convert", "--stdout"])
         .arg(fixture("test.pdf"))

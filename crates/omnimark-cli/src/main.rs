@@ -142,8 +142,8 @@ struct ConvertArgs {
     /// Print Markdown to stdout instead of writing files (images are not written).
     #[arg(long)]
     stdout: bool,
-    /// Path to the pdfium library file [default: vendor/pdfium/ under the current folder, then
-    /// next to the executable].
+    /// Path to the pdfium library file [default: vendor/pdfium/ next to the executable, then
+    /// in the source folder of a build in `target`].
     #[arg(long, env = "OMNIMARK_PDFIUM_PATH")]
     pdfium: Option<PathBuf>,
     /// Read text in images: `--ocr` (auto), `--ocr=windows` or `--ocr=ocrs`. Off by default.
@@ -342,15 +342,7 @@ fn describe(error: &ConvertError, model: Option<AudioModel>, models_dir: Option<
 }
 
 fn convert(args: ConvertArgs) -> ExitCode {
-    let bases: Vec<PathBuf> = [
-        std::env::current_dir().ok(),
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(Path::to_path_buf)),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let bases = std::env::current_exe().map_or(vec![], |exe| pdfium_bases(&exe));
     let registry = default_registry(&RegistryConfig {
         pdfium_library: resolve_pdfium(args.pdfium.clone(), &bases, Path::is_file),
     });
@@ -502,6 +494,19 @@ fn convert(args: ConvertArgs) -> ExitCode {
     }
 }
 
+/// Folders that may hold `vendor/pdfium`: the program's own and, for a build in `target`, the source
+/// folder. Never the current folder: a library there could come with the documents to convert.
+fn pdfium_bases(exe: &Path) -> Vec<PathBuf> {
+    let source = exe
+        .ancestors()
+        .find(|folder| folder.file_name().is_some_and(|name| name == "target"));
+    [exe.parent(), source.and_then(Path::parent)]
+        .into_iter()
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect()
+}
+
 /// Where a release or development build finds pdfium without `--pdfium`: the fetch scripts copy
 /// the library to `vendor/pdfium/<name>` on every OS; the archive's own `bin/` (Windows) and
 /// `lib/` (macOS, Linux) folders are fallbacks.
@@ -585,30 +590,35 @@ mod tests {
     #[test]
     fn pdfium_resolution_order() {
         let name = pdfium_library_file_name();
-        let cwd = PathBuf::from("cwd");
-        let exe = PathBuf::from("exe");
-        let bases = [cwd.clone(), exe.clone()];
+        let bases = pdfium_bases(Path::new("repo/target/debug/omnimark"));
+        let exe = PathBuf::from("repo/target/debug");
+        let source = PathBuf::from("repo");
+        assert_eq!(bases, [exe.clone(), source.clone()]);
+        assert_eq!(
+            pdfium_bases(Path::new("tools/omnimark")),
+            [PathBuf::from("tools")]
+        );
         let at = |p: PathBuf| move |c: &Path| c == p;
 
         // An explicit path (flag or env var) always wins.
         let explicit = Some(PathBuf::from("custom/pdfium"));
         assert_eq!(resolve_pdfium(explicit.clone(), &bases, |_| true), explicit);
-        // vendor/pdfium/<name> under the current dir comes first ...
-        let cwd_lib = cwd.join("vendor/pdfium").join(name);
-        assert_eq!(
-            resolve_pdfium(None, &bases, |c| c == cwd_lib || c.starts_with(&exe)),
-            Some(cwd_lib.clone())
-        );
-        // ... then the archive's bin/ folder, then the executable's dir.
-        let cwd_bin = cwd.join("vendor/pdfium/bin").join(name);
-        assert_eq!(
-            resolve_pdfium(None, &bases, at(cwd_bin.clone())),
-            Some(cwd_bin)
-        );
+        // vendor/pdfium/<name> next to the program comes first ...
         let exe_lib = exe.join("vendor/pdfium").join(name);
         assert_eq!(
-            resolve_pdfium(None, &bases, at(exe_lib.clone())),
-            Some(exe_lib)
+            resolve_pdfium(None, &bases, |c| c == exe_lib || c.starts_with(&source)),
+            Some(exe_lib.clone())
+        );
+        // ... then the archive's bin/ folder, then the source folder.
+        let exe_bin = exe.join("vendor/pdfium/bin").join(name);
+        assert_eq!(
+            resolve_pdfium(None, &bases, at(exe_bin.clone())),
+            Some(exe_bin)
+        );
+        let source_lib = source.join("vendor/pdfium").join(name);
+        assert_eq!(
+            resolve_pdfium(None, &bases, at(source_lib.clone())),
+            Some(source_lib)
         );
         assert_eq!(resolve_pdfium(None, &bases, |_| false), None);
     }
