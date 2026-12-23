@@ -104,7 +104,8 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
   const errorLine = h('p', { class: 'dialog-error', role: 'alert', hidden: true });
 
   const close = h('button', { class: 'btn', type: 'button' });
-  const stop = h('button', { class: 'btn', type: 'button', onclick: () => void store.stop() }, t('ocr.downloadCancel'));
+  // Away from the place of Download, so a double-click there does not stop what it started.
+  const stop = h('button', { class: 'btn dialog-stop', type: 'button', onclick: () => void store.stop() }, t('ocr.downloadCancel'));
   const download = h('button', { class: 'btn btn-primary', type: 'submit' }, t('audio.download')) as HTMLButtonElement;
 
   const form = h(
@@ -115,7 +116,7 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
     optionList,
     progressBox,
     errorLine,
-    h('div', { class: 'dialog-actions' }, close, stop, download),
+    h('div', { class: 'dialog-actions' }, stop, close, download),
   );
   const dialog = h('dialog', { class: 'dialog', 'aria-labelledby': 'audio-choice-title' }, form) as HTMLDialogElement;
 

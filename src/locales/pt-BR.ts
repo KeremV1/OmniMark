@@ -141,7 +141,7 @@ const ptBR: Messages = {
   'settings.audio': 'Áudio',
   'settings.audioHint': 'Transforma a fala das gravações em texto neste computador. O modelo é baixado uma vez e depois funciona sem internet.',
   'audio.standard': 'Padrão',
-  'audio.standardHint': 'Resultados rápidos que ocupam pouco espaço. Ideal para inglês e espanhol.',
+  'audio.standardHint': 'Dá resultados rápidos e ocupa pouco espaço. Ideal para inglês e espanhol.',
   'audio.advanced': 'Avançado',
   'audio.advancedHint': 'Os resultados mais detalhados em todos os idiomas. Leva mais tempo em gravações longas.',
   'audio.chooseTitle': 'Escolha um modelo de fala',

@@ -141,7 +141,7 @@ const es: Messages = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Convierte en texto la voz de las grabaciones, en este equipo. El modelo se descarga una vez y luego funciona sin conexión.',
   'audio.standard': 'Estándar',
-  'audio.standardHint': 'Resultados rápidos que ocupan poco espacio. Ideal para inglés y español.',
+  'audio.standardHint': 'Da resultados rápidos y ocupa poco espacio. Ideal para inglés y español.',
   'audio.advanced': 'Avanzado',
   'audio.advancedHint': 'Los resultados más detallados en todos los idiomas. Tarda más con grabaciones largas.',
   'audio.chooseTitle': 'Elige un modelo de voz',

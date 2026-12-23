@@ -169,7 +169,8 @@ fn fetch_with(
                 downloaded: base + written,
                 total,
             })
-        })?;
+        })
+        .map_err(|error| full_disk(error, total - done, dir))?;
         done += file.size;
     }
     // Again, for a part that was too young at the start: the user interrupted and tried again.
@@ -201,6 +202,22 @@ fn check_space(needed: u64, available: u64) -> Result<(), DownloadError> {
         });
     }
     Ok(())
+}
+
+/// Turns the write error of a disk that filled up during the download into `DiskSpace`; `left` is
+/// the size of the files not yet installed.
+fn full_disk(error: DownloadError, left: u64, dir: &Path) -> DownloadError {
+    match error {
+        DownloadError::Io(e)
+            if matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded) =>
+        {
+            DownloadError::DiskSpace {
+                needed: left + SPARE_SPACE,
+                available: fs4::available_space(dir).unwrap_or(0),
+            }
+        }
+        other => other,
+    }
 }
 
 /// Runs `open` and reads what it returns on a thread of its own, because a blocked connection or
@@ -841,6 +858,23 @@ mod tests {
         assert_eq!(verify_unless(&path, &file, &stop).unwrap(), None);
         assert_eq!(asked.get(), 2, "after the first block");
         assert!(verify(&path, &file).unwrap());
+    }
+
+    #[test]
+    fn a_disk_that_fills_up_during_a_download_is_reported_as_full() {
+        let dir = tempfile::tempdir().unwrap();
+        for kind in [ErrorKind::StorageFull, ErrorKind::QuotaExceeded] {
+            let error = full_disk(std::io::Error::from(kind).into(), 1000, dir.path());
+            assert!(
+                matches!(error, DownloadError::DiskSpace { needed, .. } if needed == 1000 + SPARE_SPACE),
+                "{error}"
+            );
+        }
+        let denied = std::io::Error::from(ErrorKind::PermissionDenied).into();
+        assert!(matches!(
+            full_disk(denied, 1000, dir.path()),
+            DownloadError::Io(_)
+        ));
     }
 
     #[test]

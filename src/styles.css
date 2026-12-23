@@ -1198,11 +1198,17 @@ body.is-dragging::after {
   overflow-wrap: anywhere;
 }
 
+/* Stays at the visible bottom edge of a scrolled dialog, next to whatever the user is doing. */
 .dialog-error {
+  position: sticky;
+  bottom: 8px;
+  z-index: 1;
   margin: 0;
   padding: 6px 10px;
   border-radius: 6px;
   background: var(--bad-soft);
+  /* Hides the text it lies on. */
+  box-shadow: 0 0 0 8px var(--paper);
   color: var(--bad);
   font-size: 13px;
 }
@@ -1218,6 +1224,10 @@ body.is-dragging::after {
   margin-top: 6px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
+}
+
+.dialog-stop {
+  margin-right: auto;
 }
 
 .field {

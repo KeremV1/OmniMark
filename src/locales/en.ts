@@ -140,7 +140,7 @@ export const en = {
   'settings.audio': 'Audio',
   'settings.audioHint': 'Turns the speech in recordings into text on this computer. The model is downloaded once, then works offline.',
   'audio.standard': 'Standard',
-  'audio.standardHint': 'Quick results that take up little space. Ideal for English and Spanish.',
+  'audio.standardHint': 'Gives quick results and takes up little space. Ideal for English and Spanish.',
   'audio.advanced': 'Advanced',
   'audio.advancedHint': 'The most detailed results in every language. Takes longer on long recordings.',
   'audio.chooseTitle': 'Choose a speech model',

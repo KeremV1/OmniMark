@@ -40,7 +40,7 @@ describe('model choice dialog', () => {
 describe('model rows', () => {
   it('describes the models in English', () => {
     expect(modelRows(state()).map((r) => [r.name, r.hint, r.size, r.state])).toEqual([
-      ['Standard', 'Quick results that take up little space. Ideal for English and Spanish.', '190.1 MB', 'Not installed'],
+      ['Standard', 'Gives quick results and takes up little space. Ideal for English and Spanish.', '190.1 MB', 'Not installed'],
       ['Advanced', 'The most detailed results in every language. Takes longer on long recordings.', '574.0 MB', 'Not installed'],
     ]);
   });
