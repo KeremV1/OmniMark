@@ -2,11 +2,11 @@
 //! them atomically. Only `fetch` uses the network, and it runs only when the user asks for it.
 
 use std::ffi::OsString;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -18,7 +18,13 @@ pub const MODELS_ENV: &str = "OMNIMARK_MODELS_DIR";
 pub const APP_IDENTIFIER: &str = "io.github.keremv1.omnimark";
 const CHUNK: usize = 64 * 1024;
 const POLL: Duration = Duration::from_millis(100);
-const MAX_BODY_TIME: Duration = Duration::from_secs(6 * 3600);
+/// Not a limit for downloads in practice: it only ends a reader thread that still waits for a
+/// silent server after its download was cancelled or given up.
+const MAX_BODY_TIME: Duration = Duration::from_secs(24 * 3600);
+/// Time a new `.part` file has to get its lock before it can count as abandoned.
+const LOCK_GRACE: Duration = Duration::from_secs(10);
+/// The same where files cannot be locked: the time since the last write has to decide.
+const NO_LOCK_GRACE: Duration = Duration::from_secs(3600);
 /// Free space that must remain after a download.
 const SPARE_SPACE: u64 = 64 * 1024 * 1024;
 
@@ -110,29 +116,26 @@ fn fetch_with(
     progress: &dyn Fn(DownloadProgress),
     timeouts: Timeouts,
 ) -> Result<(), DownloadError> {
+    if cancel.is_cancelled() {
+        return Err(DownloadError::Cancelled);
+    }
     std::fs::create_dir_all(dir)?;
     remove_stale_parts(dir);
     let total: u64 = files.iter().map(|file| file.size).sum();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(timeouts.connect))
         .timeout_recv_response(Some(timeouts.recv_response))
-        // Ends a reader thread left behind by a cancelled or stalled download.
         .timeout_recv_body(Some(MAX_BODY_TIME))
         .build()
         .into();
     let mut missing = Vec::with_capacity(files.len());
     for file in files {
-        missing.push(!verify(&dir.join(file.name), file)?);
+        let present = verify_unless(&dir.join(file.name), file, &|| cancel.is_cancelled())?;
+        missing.push(!present.ok_or(DownloadError::Cancelled)?);
     }
-    let needed: u64 = files
-        .iter()
-        .zip(&missing)
-        .filter(|(_, missing)| **missing)
-        .map(|(file, _)| file.size)
-        .sum();
     // A file system that cannot tell its free space does not block the download.
     if let Ok(available) = fs4::available_space(dir) {
-        check_space(needed, available)?;
+        check_space(missing_size(files, &missing), available)?;
     }
     let mut done = 0u64;
     for (file, missing) in files.iter().zip(missing) {
@@ -169,11 +172,23 @@ fn fetch_with(
         })?;
         done += file.size;
     }
+    // Again, for a part that was too young at the start: the user interrupted and tried again.
+    remove_stale_parts(dir);
     progress(DownloadProgress {
         downloaded: total,
         total,
     });
     Ok(())
+}
+
+/// Bytes still to download; `missing` has one entry per file.
+fn missing_size(files: &[ModelFile], missing: &[bool]) -> u64 {
+    files
+        .iter()
+        .zip(missing)
+        .filter(|(_, missing)| **missing)
+        .map(|(file, _)| file.size)
+        .sum()
 }
 
 /// The files must fit with a little room to spare; nothing is needed when they are all present.
@@ -191,12 +206,13 @@ fn check_space(needed: u64, available: u64) -> Result<(), DownloadError> {
 /// Runs `open` and reads what it returns on a thread of its own, because a blocked connection or
 /// network read cannot be interrupted.
 /// While nothing arrives, `read` returns `Interrupted` every `POLL` (so the caller can check for
-/// a cancel) and `TimedOut` once the silence reaches `stall`.
+/// a cancel) and `TimedOut` once the silence reaches `stall`. Silence is counted in empty polls,
+/// not by the clock, which goes on while the computer sleeps.
 struct WatchedReader {
     blocks: Receiver<std::io::Result<Vec<u8>>>,
     current: Vec<u8>,
     used: usize,
-    last_data: Instant,
+    empty_polls: u32,
     stall: Duration,
 }
 
@@ -234,7 +250,7 @@ impl WatchedReader {
             blocks,
             current: Vec::new(),
             used: 0,
-            last_data: Instant::now(),
+            empty_polls: 0,
             stall,
         }
     }
@@ -245,17 +261,20 @@ impl Read for WatchedReader {
         if self.used == self.current.len() {
             self.current = match self.blocks.recv_timeout(POLL) {
                 Ok(result) => result?,
-                Err(RecvTimeoutError::Timeout) if self.last_data.elapsed() >= self.stall => {
+                Err(RecvTimeoutError::Timeout) => {
+                    self.empty_polls += 1;
+                    if POLL * self.empty_polls < self.stall {
+                        return Err(ErrorKind::Interrupted.into());
+                    }
                     return Err(std::io::Error::new(
                         ErrorKind::TimedOut,
                         "the server stopped sending data",
-                    ))
+                    ));
                 }
-                Err(RecvTimeoutError::Timeout) => return Err(ErrorKind::Interrupted.into()),
                 Err(RecvTimeoutError::Disconnected) => Vec::new(),
             };
             self.used = 0;
-            self.last_data = Instant::now();
+            self.empty_polls = 0;
         }
         let n = out.len().min(self.current.len() - self.used);
         out[..n].copy_from_slice(&self.current[self.used..self.used + n]);
@@ -266,40 +285,85 @@ impl Read for WatchedReader {
 
 /// Size and SHA-256 of an existing file; `Ok(false)` when it is missing or different.
 pub fn verify(path: &Path, file: &ModelFile) -> std::io::Result<bool> {
+    Ok(verify_unless(path, file, &|| false)? == Some(true))
+}
+
+/// `verify`, or `None` as soon as `stop` returns true: hashing a large model takes a while.
+fn verify_unless(
+    path: &Path,
+    file: &ModelFile,
+    stop: &dyn Fn() -> bool,
+) -> std::io::Result<Option<bool>> {
     if !has_size(path, file.size) {
-        return Ok(false);
+        return Ok(Some(false));
     }
     let mut input = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; CHUNK];
     loop {
+        if stop() {
+            return Ok(None);
+        }
         let n = input.read(&mut buffer)?;
         if n == 0 {
             break;
         }
         hasher.update(&buffer[..n]);
     }
-    Ok(hex(&hasher.finalize()) == file.sha256)
+    Ok(Some(hex(&hasher.finalize()) == file.sha256))
 }
 
-/// Best effort: removes `*.part` files left behind by crashed downloads (older than an hour).
+/// Removes what killed downloads left behind in all model folders. Cheap, never waits, ignores
+/// errors and leaves running downloads (of any process) alone; meant for the start of the app.
+pub fn remove_abandoned_parts(models_root: &Path) {
+    let folders = [
+        #[cfg(feature = "ocr")]
+        crate::ocr::models::OCRS_DIR,
+        #[cfg(feature = "audio")]
+        crate::audio::models::WHISPER_DIR,
+    ];
+    for folder in folders {
+        remove_stale_parts(&models_root.join(folder));
+    }
+}
+
+/// Best effort: removes the abandoned `.part` files in `dir`.
 fn remove_stale_parts(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        let path = entry.path();
-        let stale = path.extension().is_some_and(|e| e == "part")
-            // Not `entry.metadata()`: on Windows a folder listing keeps the old time while another
-            // process is still writing, and a slow download can take longer than an hour.
-            && std::fs::metadata(&path)
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_some_and(|age| age > Duration::from_secs(3600));
-        if stale {
-            let _ = std::fs::remove_file(path);
+        if entry.file_name().to_str().is_some_and(is_part_name) {
+            let _ = remove_if_abandoned(&entry.path());
         }
+    }
+}
+
+/// `<model file>.<pid>-<nanos>.part`, the names `install` gives.
+fn is_part_name(name: &str) -> bool {
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    name.strip_suffix(".part")
+        .and_then(|rest| rest.rsplit_once('.'))
+        .and_then(|(model, id)| Some((model, id.split_once('-')?)))
+        .is_some_and(|(model, (pid, nanos))| !model.is_empty() && number(pid) && number(nanos))
+}
+
+/// A running download holds the lock of its part; the system frees it when the process ends.
+fn remove_if_abandoned(path: &Path) -> std::io::Result<()> {
+    // Some network file systems give an exclusive lock only to a writer.
+    let part = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    // Not from the folder listing: on Windows that keeps the old time while a file is written.
+    let age = part.metadata()?.modified()?.elapsed().unwrap_or_default();
+    if age < LOCK_GRACE {
+        return Ok(());
+    }
+    match part.try_lock() {
+        Ok(()) => std::fs::remove_file(path),
+        Err(TryLockError::Error(_)) if age >= NO_LOCK_GRACE => std::fs::remove_file(path),
+        Err(_) => Ok(()),
     }
 }
 
@@ -316,25 +380,30 @@ pub(crate) fn install(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let part = dir.join(format!("{}.{}-{nanos}.part", file.name, std::process::id()));
-    let result = write_checked(reader, &part, file, cancel, on_bytes)
-        .and_then(|()| std::fs::rename(&part, dir.join(file.name)).map_err(DownloadError::from));
+    // `_locked` lives until after the rename, so no cleanup can take the finished part.
+    let result = write_checked(reader, &part, file, cancel, on_bytes).and_then(|_locked| {
+        std::fs::rename(&part, dir.join(file.name)).map_err(DownloadError::from)
+    });
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
     }
     result
 }
 
+/// Returns the written file, still open and locked.
 fn write_checked(
     reader: &mut dyn Read,
     part: &Path,
     file: &ModelFile,
     cancel: &CancelToken,
     on_bytes: &mut dyn FnMut(u64),
-) -> Result<(), DownloadError> {
+) -> Result<File, DownloadError> {
     let mut out = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(part)?;
+    // Marks the part as in use. Without lock support the cleanup goes by its age.
+    let _ = out.try_lock();
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     let mut buffer = vec![0u8; CHUNK];
@@ -375,7 +444,7 @@ fn write_checked(
     if cancel.is_cancelled() {
         return Err(DownloadError::Cancelled);
     }
-    Ok(())
+    Ok(out)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -386,6 +455,7 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+    use std::time::Instant;
 
     fn leak(s: String) -> &'static str {
         Box::leak(s.into_boxed_str())
@@ -699,25 +769,154 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// Creates `name` in `dir`, last written `age` seconds ago.
+    fn aged(dir: &Path, name: &str, age: u64) -> PathBuf {
+        let path = dir.join(name);
+        let time = std::time::SystemTime::now() - Duration::from_secs(age);
+        File::create(&path).unwrap().set_modified(time).unwrap();
+        path
+    }
+
     #[test]
-    fn stale_parts_are_removed_but_not_one_that_is_still_being_written() {
+    fn abandoned_parts_are_removed_even_when_young_and_other_files_stay() {
         let dir = tempfile::tempdir().unwrap();
-        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
-        let create = |name: &str| {
-            let path = dir.path().join(name);
-            File::create(&path).unwrap().set_modified(old).unwrap();
-            path
-        };
-        let (left_behind, active) = (create("a.bin.part"), create("b.bin.part"));
-        // Another process has been downloading for two hours and has just written a block.
-        let mut writer = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&active)
-            .unwrap();
-        writer.write_all(b"data").unwrap();
+        let old = 2 * 3600;
+        let abandoned = [
+            aged(dir.path(), "a.bin.12-345.part", 60),
+            aged(dir.path(), "a.bin.13-345.part", old),
+        ];
+        let kept = [
+            // Another process may be about to lock this one.
+            aged(dir.path(), "a.bin.14-345.part", 0),
+            aged(dir.path(), "a.bin", old),
+            aged(dir.path(), "movie.mkv.part", old),
+            aged(dir.path(), "a.bin.12-x.part", old),
+            aged(dir.path(), "12-345.part", old),
+        ];
         remove_stale_parts(dir.path());
-        assert!(!left_behind.exists());
-        assert!(active.exists());
+        for path in abandoned {
+            assert!(!path.exists(), "{}", path.display());
+        }
+        for path in kept {
+            assert!(path.exists(), "{}", path.display());
+        }
+    }
+
+    #[cfg(all(feature = "ocr", feature = "audio"))]
+    #[test]
+    fn the_cleanup_covers_every_model_folder_and_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        remove_abandoned_parts(&root.path().join("missing"));
+        let part = |folder: &str| {
+            std::fs::create_dir_all(root.path().join(folder)).unwrap();
+            aged(&root.path().join(folder), "a.bin.12-345.part", 60)
+        };
+        let (ocr, speech) = (part("ocrs"), part("whisper"));
+        let (top, other) = (part(""), part("other"));
+        remove_abandoned_parts(root.path());
+        assert!(!ocr.exists() && !speech.exists());
+        assert!(top.exists() && other.exists());
+    }
+
+    #[test]
+    fn checking_a_file_stops_when_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = vec![1u8; 3 * CHUNK];
+        let file = model("a.bin", "unused", &data);
+        let path = dir.path().join("a.bin");
+        std::fs::write(&path, &data).unwrap();
+        let asked = std::cell::Cell::new(0);
+        let stop = || asked.replace(asked.get() + 1) == 1;
+        assert_eq!(verify_unless(&path, &file, &stop).unwrap(), None);
+        assert_eq!(asked.get(), 2, "after the first block");
+        assert!(verify(&path, &file).unwrap());
+    }
+
+    #[test]
+    fn only_missing_files_need_space() {
+        let files = [vec![0u8; 1], vec![0u8; 20], vec![0u8; 300]]
+            .map(|data| model("a.bin", "unused", &data));
+        assert_eq!(missing_size(&files, &[true, false, true]), 301);
+        assert_eq!(missing_size(&files, &[false; 3]), 0);
+    }
+
+    #[test]
+    fn a_part_held_by_a_running_download_is_not_removed() {
+        /// Before the last block, makes the part look two hours old and runs the cleanup.
+        struct CleansUp<'a>(&'a [u8], &'a Path);
+        impl Read for CleansUp<'_> {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.len() == 1 {
+                    let part = self.1.join(&part_files(self.1)[0]);
+                    let old = std::time::SystemTime::now() - Duration::from_secs(2 * 3600);
+                    let handle = std::fs::OpenOptions::new().write(true).open(part)?;
+                    handle.set_modified(old)?;
+                    drop(handle);
+                    remove_stale_parts(self.1);
+                }
+                let n = self.0.len().min(1);
+                self.0.read(&mut out[..n])
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let data = b"model".as_slice();
+        let file = model("m.bin", "unused", data);
+        let mut reader = CleansUp(data, dir.path());
+        let cancel = CancelToken::new();
+        install(&mut reader, dir.path(), &file, &cancel, &mut |_| {}).unwrap();
+        assert!(verify(&dir.path().join("m.bin"), &file).unwrap());
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn a_part_too_young_at_the_start_is_removed_after_the_download() {
+        let data = vec![3u8; 10];
+        let (base, server) = serve(vec![data.clone()]);
+        let files = [model("a.bin", leak(format!("{base}/a.bin")), &data)];
+        let dir = tempfile::tempdir().unwrap();
+        aged(dir.path(), "a.bin.12-345.part", 0);
+        // Time passes while the file is downloaded.
+        fetch(dir.path(), &files, &CancelToken::new(), &|_| {
+            if dir.path().join("a.bin.12-345.part").exists() {
+                aged(dir.path(), "a.bin.12-345.part", 60);
+            }
+        })
+        .unwrap();
+        server.join().unwrap();
+        assert!(part_files(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn time_without_polls_is_not_silence() {
+        struct Late;
+        impl Read for Late {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_millis(800));
+                out[0] = 1;
+                Ok(1)
+            }
+        }
+        let mut reader = WatchedReader::new(|| Ok(Late), Duration::from_millis(500));
+        // The computer sleeps: the clock goes on, but nobody could have received anything.
+        std::thread::sleep(Duration::from_millis(600));
+        let mut byte = [0u8; 1];
+        reader.read_exact(&mut byte).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_download_does_not_look_at_the_files_first() {
+        let huge = ModelFile {
+            size: 1 << 60,
+            ..model("h.bin", "unused", b"")
+        };
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        let dir = tempfile::tempdir().unwrap();
+        // Going on would end in `DiskSpace`.
+        assert!(matches!(
+            fetch(dir.path(), &[huge], &cancel, &|_| {}),
+            Err(DownloadError::Cancelled)
+        ));
     }
 
     #[test]
