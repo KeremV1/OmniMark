@@ -99,9 +99,16 @@ export function startablePaths(state: QueueState, paths: string[]): string[] {
   return state.items.filter((i) => wanted.has(i.path) && startable(state, i)).map((i) => i.path);
 }
 
-/** Selected files that can be (re)converted now, in queue order. */
+/** Every selected file is already finished, so converting means converting them again. */
+export function isReconvert(state: QueueState): boolean {
+  const selected = state.items.filter((i) => i.selected);
+  return selected.length > 0 && selected.every((i) => i.status === 'done');
+}
+
+/** Selected files to convert now, in queue order. Finished ones only when nothing else is selected. */
 export function convertiblePaths(state: QueueState): string[] {
-  return state.items.filter((i) => i.selected && startable(state, i)).map((i) => i.path);
+  const again = isReconvert(state);
+  return state.items.filter((i) => i.selected && startable(state, i) && (again || i.status !== 'done')).map((i) => i.path);
 }
 
 /** Resets the given files to pending and marks the queue as running. */

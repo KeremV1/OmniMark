@@ -54,10 +54,10 @@ export function toggleAttr(el: Element, name: string, on: boolean): void {
 }
 
 function focusable(el: HTMLElement): boolean {
-  return el.closest('[hidden]') === null && !el.matches(':disabled');
+  return el.isConnected && el.closest('[hidden]') === null && !el.matches(':disabled');
 }
 
-/** Runs `change`; when that hides or disables the focused control in `root`, the first usable fallback gets the focus. */
+/** Runs `change`; when that hides, disables or removes the focused control in `root`, the first usable fallback gets the focus. */
 export function keepFocus(root: HTMLElement, change: () => void, fallbacks: HTMLElement[]): void {
   const focused = document.activeElement;
   const inside = focused instanceof HTMLElement && root.contains(focused);

@@ -9,6 +9,7 @@ import {
   emptyQueue,
   endBatch,
   failBatch,
+  isReconvert,
   removablePaths,
   removePaths,
   selectionState,
@@ -99,6 +100,19 @@ describe('queue', () => {
     expect(s.items[0]).toMatchObject({ status: 'failed', error: { kind: 'busy' } });
     expect(s.items[1].status).toBe('pending');
     expect(convertiblePaths(s)).toEqual(['/a.pdf', '/b.pdf']);
+  });
+
+  it('converts finished files again only when nothing else is selected', () => {
+    let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf'), entry('/b.pdf'), entry('/c.pdf')]), ['/a.pdf', '/b.pdf']);
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/a.md', warnings: [] } });
+    s = applyEvent(s, { event: 'fileFailed', data: { path: '/b.pdf', kind: 'io', message: 'x' } });
+    s = endBatch(s);
+    expect(convertiblePaths(s)).toEqual(['/b.pdf', '/c.pdf']);
+    expect(isReconvert(s)).toBe(false);
+    s = setSelected(setSelected(s, '/b.pdf', false), '/c.pdf', false);
+    expect(convertiblePaths(s)).toEqual(['/a.pdf']);
+    expect(isReconvert(s)).toBe(true);
+    expect(isReconvert(setAllSelected(s, false))).toBe(false);
   });
 
   it('reports selection state and removable paths', () => {

@@ -163,7 +163,8 @@ export function createList(actions: Actions): List {
     row.name.title = item.path;
     setText(row.kind, t(`kind.${item.kind}` as MessageKey));
     setText(row.size, formatBytes(item.size, getLang()));
-    renderStatus(row, item, waitsForModel);
+    // A rebuilt status cell takes its button (stop, warnings) with it.
+    keepFocus(row.el, () => renderStatus(row, item, waitsForModel), [row.more]);
 
     const doneKey = previewable(item) ? 'action.preview' : 'action.reveal';
     const primaryKey = waitsForModel ? 'action.chooseModel' : item.status === 'done' ? doneKey : hasDetails(item) ? 'action.details' : null;
@@ -194,7 +195,16 @@ export function createList(actions: Actions): List {
         row.bar = { track, fill, pct };
         row.statusKey = 'converting';
       }
-      const n = Math.round(Math.min(1, Math.max(0, item.progress)) * 100);
+      // Until the first report there is nothing to measure: the bar only shows that work goes on.
+      const waiting = item.progress <= 0;
+      row.bar.track.classList.toggle('is-waiting', waiting);
+      if (waiting) {
+        row.bar.track.removeAttribute('aria-valuenow');
+        row.bar.fill.style.transform = '';
+        setText(row.bar.pct, '');
+        return;
+      }
+      const n = Math.round(Math.min(1, item.progress) * 100);
       row.bar.track.setAttribute('aria-valuenow', String(n));
       // CSSOM writes are allowed under the `style-src 'self'` CSP; style attributes are not.
       row.bar.fill.style.transform = `scaleX(${n / 100})`;
@@ -341,6 +351,7 @@ function createMenu(actions: Actions, view: () => View | null, signal: AbortSign
     const queue = current?.queue;
     showFile.disabled = false;
     details.hidden = !hasDetails(it);
+    setText(retry, t(it.status === 'done' ? 'action.reconvert' : 'action.retry'));
     retry.disabled = !queue || queue.running || current.audio.updating !== null || startablePaths(queue, [it.path]).length === 0;
     remove.disabled = it.status === 'converting';
   }

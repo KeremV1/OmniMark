@@ -15,6 +15,12 @@ All notable changes to OmniMark are listed here. The format follows
 - Warnings about a converted file (a truncated table, a page without text, skipped archive files) are
   shown in the language of the interface.
 
+### Changed
+
+- "Create Markdown" leaves finished files alone and converts only the rest. When only finished files are
+  selected, the button says "Convert again".
+- A file that has no progress to report yet shows a moving bar instead of 0%.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
