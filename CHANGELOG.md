@@ -12,7 +12,8 @@ All notable changes to OmniMark are listed here. The format follows
 
 - Transcription on the graphics card. A 12-minute recording took 21 seconds instead of 7 and a half minutes
   with the Advanced model (NVIDIA GeForce RTX 4050 laptop). It needs a card with its own memory, and is on
-  by default on Windows. On Linux it is experimental: turn it on in Settings > Audio. If the card cannot be
+  by default on Windows. On Linux and on Macs with Apple silicon it is experimental: turn it on in
+  Settings > Audio. If the card cannot be
   used, the processor takes over and the finished file says so.
 
 ### Changed
@@ -20,7 +21,8 @@ All notable changes to OmniMark are listed here. The format follows
 - Scanned PDFs on Windows are read about twice as fast: up to four pages are recognized at the same time.
   This needs more memory while it runs.
 - The built-in OCR engine of macOS and Linux (ocrs) takes about half as long.
-- The Windows installer grows from 9 MB to 16 MB, because of the program for graphics cards.
+- The Windows installer grows from 9 MB to 16 MB, because of the program for graphics cards. The Linux
+  packages grow as well.
 
 ## [0.4.0] - 2026-12-23
 

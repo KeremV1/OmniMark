@@ -32,8 +32,8 @@ until it is there**: `npm run tauri dev`, `npm run tauri build`, `cargo test --w
 or `crates/omnimark-core/src/audio`.
 
 A second program does the same on graphics cards. It is optional: without it the app uses the processor.
-To build it on Windows or Linux, unpack the pinned Vulkan SDK and pass the extra configuration when you
-build an installer (macOS, with Metal, does not work yet):
+To build it, unpack the pinned Vulkan SDK (Windows and Linux; Apple silicon uses Metal and needs nothing)
+and pass the extra configuration when you build an installer:
 
 ```
 # Windows. The short folder avoids the 260-character path limit.
@@ -43,6 +43,8 @@ powershell -ExecutionPolicy Bypass -File scripts/build-audio-helper.ps1 -Gpu -Ta
 # Linux
 bash scripts/fetch-vulkan-sdk.sh ~/vulkan-sdk
 VULKAN_SDK=~/vulkan-sdk/x86_64 bash scripts/build-audio-helper.sh --gpu
+# Apple silicon
+bash scripts/build-audio-helper.sh --gpu
 
 npm run tauri build -- --config src-tauri/tauri.gpu.conf.json
 ```

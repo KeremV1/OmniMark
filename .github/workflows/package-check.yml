@@ -1,7 +1,7 @@
 name: Package check
 # Builds the installers without publishing anything, starts the speech engine from inside them and
 # transcribes with the program for graphics cards. The runners have no real card: Linux uses one
-# in software (Mesa), Windows only builds. Apple silicon (Metal) does not link yet.
+# in software (Mesa), Apple silicon a virtual one, Windows only builds.
 on:
   workflow_dispatch:
   push:
@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - { name: Windows x64, os: windows-latest, pdfium: win-x64, gpu: true, args: --bundles nsis }
-          - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, args: --bundles app }
+          - { name: macOS arm64, os: macos-latest, pdfium: mac-arm64, target: aarch64-apple-darwin, gpu: true, args: --bundles app }
           - { name: macOS x64, os: macos-latest, pdfium: mac-x64, target: x86_64-apple-darwin, args: --bundles app }
           - { name: Linux x64, os: ubuntu-22.04, pdfium: linux-x64, gpu: true, args: '--bundles appimage,deb' }
     name: Package (${{ matrix.name }})
@@ -80,7 +80,10 @@ jobs:
           [ "$RUNNER_OS" = Linux ] || unset GGML_VK_VISIBLE_DEVICES
           OMNIMARK_AUDIO_TEST_HELPER=$(ls "$PWD"/src-tauri/binaries/omnimark-transcriber-gpu-*)
           export OMNIMARK_AUDIO_TEST_HELPER
-          echo "card: $("$OMNIMARK_AUDIO_TEST_HELPER" --gpu)"
+          # The program ends when its input closes, so keep that open for a moment.
+          card=$(sleep 10 | "$OMNIMARK_AUDIO_TEST_HELPER" --gpu)
+          echo "card: $card"
+          [ -n "$card" ] || { echo "no graphics card was found" >&2; exit 1; }
           # The tiny model invents text for noise on a card, unlike the models OmniMark offers.
           cargo test --release -p omnimark-audio --test helper -- --skip noise
       - run: npm ci

@@ -68,6 +68,11 @@ case "$(uname -s)" in
     if [ -n "$GPU" ]; then
       codesign --verify --strict --verbose=2 "$helper-gpu"
       "$helper-gpu" --version
+      # The runners for Apple silicon have a (virtual) graphics card. The program ends when its input
+      # closes, so keep that open for a moment.
+      card=$(sleep 10 | "$helper-gpu" --gpu)
+      echo "graphics card: $card"
+      [ -n "$card" ] || { echo "the bundled program finds no graphics card" >&2; exit 1; }
     fi
     check_notices "$app/Contents/Resources"
     ;;

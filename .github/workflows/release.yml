@@ -59,6 +59,7 @@ jobs:
           - name: macOS arm64
             os: macos-latest
             pdfium: mac-arm64
+            gpu: true
             target: aarch64-apple-darwin
             args: --target aarch64-apple-darwin --bundles app,dmg
           - name: macOS x64

@@ -106,12 +106,12 @@ You can download, switch or delete models in **Settings > Audio**. OmniMark dete
 
 ### Graphics card
 
-With a graphics card that has its own memory (about 1 GB of it free), transcription is many times faster. The first recording takes some 15 seconds longer, because the driver prepares the card once.
+With a graphics card that has its own memory (about 1 GB of it free), or on a Mac with Apple silicon, transcription can be many times faster. The first recording takes some 15 seconds longer, because the driver prepares the card once.
 
 - **Windows:** used automatically, through Vulkan, which NVIDIA, AMD and Intel drivers include. So far it was tried out with an NVIDIA card.
-- **Linux:** experimental and off by default. Turn it on in **Settings > Audio** and please [tell us](https://github.com/KeremV1/OmniMark/issues/new/choose) how it works.
+- **Linux** (Vulkan) **and Macs with Apple silicon** (Metal): experimental and off by default, because we could only test them on GitHub's servers. Turn it on in **Settings > Audio** and please [tell us](https://github.com/KeremV1/OmniMark/issues/new/choose) how it works.
 
-The option appears in **Settings > Audio** only if OmniMark finds such a card. Without one, or if the card fails, the processor does the work. Graphics built into the processor is not used.
+The option appears in **Settings > Audio** only if OmniMark finds such a card. Without one, or if the card fails, the processor does the work. Graphics built into Intel and AMD processors is not used, and Macs with an Intel processor always use the processor.
 
 On Intel and AMD computers transcription needs a processor with AVX2 support, which some older and low-cost ones lack; everything else in OmniMark works without it.
 
