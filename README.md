@@ -11,7 +11,7 @@
   <a href="https://github.com/KeremV1/OmniMark/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/KeremV1/OmniMark?label=download&style=flat-square&color=4F46E5"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-5A5F6E?style=flat-square">
   <img alt="UI languages" src="https://img.shields.io/badge/UI-7%20languages-0E7490?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-319%20passing-15803D?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-462%20passing-15803D?style=flat-square">
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-4F46E5?style=flat-square"></a>
 </p>
 
@@ -19,9 +19,9 @@
 
 # OmniMark
 
-**OmniMark** converts documents, spreadsheets, slides, web pages, images, audio recordings and ZIP archives into clean Markdown (`.md`). Everything runs on your computer and no file is ever uploaded. It is written in Rust with a Tauri 2 shell, so it opens fast, the installer is about 7 MB and it idles at about 70 MB of memory.
+**OmniMark** converts documents, spreadsheets, slides, web pages, images, audio recordings and ZIP archives into clean Markdown (`.md`). Everything runs on your computer and no file is ever uploaded. It is written in Rust with a Tauri 2 shell, so it opens fast, the installer is about 9 MB and it idles at about 70 MB of memory.
 
-> **Beta (v0.2.1).** OmniMark is usable today and we are looking for feedback. The installers are not code-signed yet, so your system will show a warning the first time; see [Installation](#installation). Please [open an issue](https://github.com/KeremV1/OmniMark/issues/new/choose) for bugs, wrong output or ideas.
+> **Beta (v0.3.0).** OmniMark is usable today and we are looking for feedback. The installers are not code-signed yet, so your system will show a warning the first time; see [Installation](#installation). Please [open an issue](https://github.com/KeremV1/OmniMark/issues/new/choose) for bugs, wrong output or ideas.
 
 ## Download
 
@@ -43,7 +43,7 @@ The app checks for new versions at startup and offers to install them; nothing i
 - **Optional OCR:** reads the text in images, scanned PDF pages and pictures inside Office files. Off by default, one switch to turn it on.
 - **Optional audio transcription:** turns the speech in recordings into text on your computer, after a one-time model download.
 - **Private:** conversion is fully local. The only network requests are the optional update check and the model downloads you start yourself (for audio, and for OCR where the system has none built in).
-- **Light:** ≈7 MB installer, ≈70 MB of memory when idle.
+- **Light:** ≈9 MB installer, ≈70 MB of memory when idle.
 - **7 interface languages:** English, Türkçe, Русский, Deutsch, Español, Français, Português (Brasil). OmniMark follows your system language and falls back to English; you can change it in Settings.
 
 ## Supported formats
@@ -95,12 +95,14 @@ Recognized text is placed between `*[Image OCR]` and `[End OCR]*` in the output.
 
 Transcription needs a speech model, which is not part of the installer. When you add an audio file and have no model yet, its row shows **Choose model**: pick one of the two and click **Download**. Nothing is downloaded before that, and afterwards transcription works offline.
 
-| Model | Download | Good for |
-| --- | --- | --- |
-| Standard | 190 MB | Gives quick results and takes up little space; ideal for English and Spanish |
-| Advanced | 574 MB | The most detailed results in every language; takes longer on long recordings |
+| Model | Download | 10-minute recording* | Memory while working | Good for |
+| --- | --- | --- | --- | --- |
+| Standard | 190 MB | ≈2 minutes | ≈650 MB | Gives quick results and takes up little space; ideal for English and Spanish |
+| Advanced | 574 MB | ≈7 minutes | ≈1.1 GB | The most detailed results in every language; takes longer on long recordings |
 
-You can download, switch or delete models in **Settings > Audio**. OmniMark detects the spoken language by itself, one language per recording. As with any speech recognition, check names, numbers and important passages against the recording.
+\* Measured on a laptop with an AMD Ryzen 7 7435HS; slower processors take longer. The memory is released when the file is done.
+
+You can download, switch or delete models in **Settings > Audio**. OmniMark detects the spoken language by itself, one language per recording. As with any speech recognition, check names, numbers and important passages against the recording. Long stretches of noise or music can produce a stray sentence.
 
 Transcription runs on the processor, not the graphics card. On Intel and AMD computers it needs AVX2 support, which some older and low-cost processors lack; everything else in OmniMark works without it.
 

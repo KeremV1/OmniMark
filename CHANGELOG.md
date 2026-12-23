@@ -6,6 +6,8 @@ All notable changes to OmniMark are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Audio transcription: OmniMark writes the speech in a recording (`.mp3`, `.m4a`, `.wav`, `.flac` or
@@ -68,7 +70,8 @@ First public beta.
 - Interface in English, Türkçe, Русский, Deutsch, Español, Français and Português (Brasil).
 - Automatic update check, which can be turned off in Settings.
 
-[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KeremV1/OmniMark/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KeremV1/OmniMark/releases/tag/v0.2.0
 [#1]: https://github.com/KeremV1/OmniMark/issues/1
