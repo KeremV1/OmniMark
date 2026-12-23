@@ -84,10 +84,10 @@ export function openAudioModelDialog(store: AudioStore, onClosed: () => void): H
       name: 'audio-choice',
       id: `choice-${model}`,
       value: model,
-      autofocus: model === 'advanced',
+      autofocus: model === 'standard',
       'aria-describedby': `choice-${model}-hint`,
     }) as HTMLInputElement;
-    radio.checked = model === (store.state().download?.model ?? 'advanced');
+    radio.checked = model === (store.state().download?.model ?? 'standard');
     const size = h('span', { class: 'model-size' });
     const el = h(
       'label',
