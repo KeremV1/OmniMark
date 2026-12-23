@@ -79,9 +79,9 @@ jobs:
         env:
           OMNIMARK_AUDIO_TEST_MODEL: ${{ runner.temp }}/ggml-tiny-q5_1.bin
           OMNIMARK_OCR_MODELS: ${{ runner.temp }}/ocr-models
-      - run: cargo test -p omnimark-core --features ocr,ocr-windows
+      - run: cargo test -p omnimark-core --features ocr,ocr-windows,audio
         env:
           OMNIMARK_OCR_MODELS: ${{ runner.temp }}/ocr-models
-      - run: cargo clippy -p omnimark-core --all-targets --features ocr,ocr-windows -- -D warnings
+      - run: cargo clippy -p omnimark-core --all-targets --features ocr,ocr-windows,audio -- -D warnings
       - run: npm test
       - run: npm run typecheck
