@@ -1,8 +1,14 @@
 use crate::detect::decode_text;
 use crate::error::Result;
-use crate::markdown::{table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, TABLE_WARNING};
+use crate::markdown::{table, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
+
+/// Characters parsed between cancellation checks.
+const CHECK_EVERY: usize = 65_536;
+/// Bytes at the start of the text that the delimiter is guessed from.
+const SNIFF_LEN: usize = 1024 * 1024;
 
 pub struct CsvConverter;
 
@@ -15,15 +21,16 @@ impl Converter for CsvConverter {
         info.has_extension(&["csv"]) || info.mime_starts_with(&["text/csv", "application/csv"])
     }
 
-    fn convert(&self, input: &Input, _ctx: &mut ConvertContext<'_>) -> Result<Document> {
+    fn convert(&self, input: &Input, ctx: &mut ConvertContext<'_>) -> Result<Document> {
         let decoded = decode_text(&input.bytes);
         let text = decoded.trim_start_matches('\u{feff}');
-        let (mut rows, parse_truncated) = parse_csv(text, sniff_delimiter(text));
+        let (mut rows, parse_truncated) =
+            parse_csv(text, sniff_delimiter(text), &|| ctx.check_cancel())?;
         trim_outer_blank_rows(&mut rows);
         let (markdown, table_truncated) = table(&rows);
         let mut doc = Document::new(markdown);
         if parse_truncated || table_truncated {
-            doc.warn_once(TABLE_WARNING);
+            doc.warn_once(Warning::TableTruncated);
         }
         Ok(doc)
     }
@@ -35,8 +42,12 @@ impl Converter for CsvConverter {
 /// The grid is bounded while parsing: fields past [`MAX_TABLE_COLUMNS`] in a row are dropped,
 /// and parsing stops once [`MAX_TABLE_CELLS`] cells (an empty row counts as one) are stored.
 /// Leading empty rows are not stored (the table trims them anyway). The flag is `true` when
-/// anything was dropped.
-pub(crate) fn parse_csv(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool) {
+/// anything was dropped. `check` runs now and then and can stop the work.
+pub(crate) fn parse_csv(
+    text: &str,
+    delimiter: char,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<(Vec<Vec<String>>, bool)> {
     let mut rows = Vec::new();
     let mut row: Vec<String> = Vec::new();
     let mut field = String::new();
@@ -71,7 +82,12 @@ pub(crate) fn parse_csv(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool)
         *row_started = false;
     };
 
+    let mut seen = 0usize;
     while let Some(ch) = chars.next() {
+        if seen.is_multiple_of(CHECK_EVERY) {
+            check()?;
+        }
+        seen += 1;
         if cells >= MAX_TABLE_CELLS {
             truncated = true;
             row_started = false;
@@ -128,21 +144,24 @@ pub(crate) fn parse_csv(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool)
             &mut truncated,
         );
     }
-    (rows, truncated)
+    Ok((rows, truncated))
 }
 
 /// Picks `,`, `;` or tab: the delimiter whose most common field count (>1) covers the most of the
 /// first 50 non-empty rows. On a tie between `,` and `;`, `;` wins when any `;`-separated field is a
 /// decimal-comma number (`1,5`) — Turkish/European Excel exports. Other ties keep the earlier candidate.
 pub(crate) fn sniff_delimiter(text: &str) -> char {
-    let sample: String = text.lines().take(50).collect::<Vec<_>>().join("\n");
+    let mut end = SNIFF_LEN.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let start = &text[..end];
+    let lines = start.split(['\n', '\r']).filter(|line| !line.is_empty());
+    let sample = lines.take(50).collect::<Vec<_>>().join("\n");
+    let rows_with = |delimiter| parse_csv(&sample, delimiter, &|| Ok(())).map_or(vec![], |r| r.0);
     let score_of = |candidate: char| -> usize {
         let mut counts = std::collections::HashMap::new();
-        for row in parse_csv(&sample, candidate)
-            .0
-            .iter()
-            .filter(|r| !r.is_empty())
-        {
+        for row in rows_with(candidate).iter().filter(|r| !r.is_empty()) {
             *counts.entry(row.len()).or_insert(0usize) += 1;
         }
         counts
@@ -153,8 +172,7 @@ pub(crate) fn sniff_delimiter(text: &str) -> char {
             .unwrap_or(0)
     };
     let (comma, semicolon, tab) = (score_of(','), score_of(';'), score_of('\t'));
-    let decimal_comma = parse_csv(&sample, ';')
-        .0
+    let decimal_comma = rows_with(';')
         .iter()
         .flatten()
         .any(|field| is_decimal_comma(field));
@@ -205,6 +223,33 @@ mod tests {
     use crate::{CancelToken, ConvertOptions};
     use std::path::PathBuf;
 
+    fn parse(text: &str, delimiter: char) -> (Vec<Vec<String>>, bool) {
+        parse_csv(text, delimiter, &|| Ok(())).unwrap()
+    }
+
+    #[test]
+    fn the_delimiter_is_found_after_blank_lines_and_with_old_mac_line_ends() {
+        let late = format!("{}a;b\n1;2\n", "\n".repeat(60));
+        assert_eq!(sniff_delimiter(&late), ';');
+        assert_eq!(sniff_delimiter("a;b\r1;2\r3;4"), ';');
+        assert_eq!(md(b"a;b\r1;2"), "| a | b |\n| --- | --- |\n| 1 | 2 |");
+    }
+
+    #[test]
+    fn a_large_file_can_be_cancelled_while_it_is_parsed() {
+        let text = "x".repeat(CHECK_EVERY * 3);
+        let calls = std::cell::Cell::new(0);
+        let result = parse_csv(&text, ',', &|| {
+            calls.set(calls.get() + 1);
+            match calls.get() {
+                3 => Err(crate::ConvertError::Cancelled),
+                _ => Ok(()),
+            }
+        });
+        assert_eq!(result.unwrap_err().kind(), crate::ErrorKind::Cancelled);
+        assert_eq!(calls.get(), 3);
+    }
+
     fn md(bytes: &[u8]) -> String {
         convert(bytes).markdown
     }
@@ -238,18 +283,18 @@ mod tests {
         let header = doc.markdown.lines().next().unwrap();
         assert_eq!(header.matches('|').count(), MAX_TABLE_COLUMNS + 1);
         assert!(doc.markdown.len() < 5_000_000, "{}", doc.markdown.len());
-        assert_eq!(doc.warnings, vec![TABLE_WARNING.to_string()]);
+        assert_eq!(doc.warnings, [Warning::TableTruncated]);
     }
 
     #[test]
     fn parser_caps_fields_per_row_and_total_cells() {
-        let (rows, truncated) = parse_csv(&",".repeat(50_000), ',');
+        let (rows, truncated) = parse(&",".repeat(50_000), ',');
         assert!(truncated);
         assert_eq!(rows[0].len(), MAX_TABLE_COLUMNS);
-        let (rows, truncated) = parse_csv(&"a\n".repeat(MAX_TABLE_CELLS + 10), ',');
+        let (rows, truncated) = parse(&"a\n".repeat(MAX_TABLE_CELLS + 10), ',');
         assert!(truncated);
         assert_eq!(rows.len(), MAX_TABLE_CELLS);
-        let (rows, truncated) = parse_csv("a,b\n1,2", ',');
+        let (rows, truncated) = parse("a,b\n1,2", ',');
         assert!(!truncated);
         assert_eq!(rows.len(), 2);
     }
@@ -321,7 +366,7 @@ mod tests {
     #[test]
     fn quoted_empty_field_is_not_a_blank_row() {
         assert_eq!(
-            parse_csv("a\n\"\"\n\nb", ',').0,
+            parse("a\n\"\"\n\nb", ',').0,
             vec![
                 vec!["a".to_string()],
                 vec![String::new()],

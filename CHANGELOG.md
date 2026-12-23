@@ -6,6 +6,37 @@ All notable changes to OmniMark are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
+### Added
+
+- Opus audio: voice messages from WhatsApp and Telegram (`.opus`, `.ogg`, `.oga`) are transcribed. Audio
+  books and podcasts in `.m4b` files are accepted too.
+- Video files and unsupported audio say why they cannot be converted and what to do. After you drop a
+  folder, OmniMark says how many of its files were not added.
+- Warnings about a converted file (a truncated table, a page without text, skipped archive files) are
+  shown in the language of the interface.
+
+### Changed
+
+- "Create Markdown" leaves finished files alone and converts only the rest. When only finished files are
+  selected, the button says "Convert again".
+- A file that has no progress to report yet shows a moving bar instead of 0%.
+- Command-line tool: pdfium is no longer loaded from the current folder, which could hold files from
+  someone else. It is looked up next to the program and in the source folder; `--pdfium` still works.
+
+### Fixed
+
+- Damaged or malicious `.xls` and `.ods` files that name very distant cells are refused instead of using up
+  the memory or never ending.
+- Password-protected `.xls`, `.xlsx` and `.ods` files say that they are password-protected.
+- Large CSV files and long PDF files can be cancelled while they are read.
+- One damaged value in the settings file no longer resets all settings, and a file that cannot be read
+  at all is kept as `settings.json.bad`.
+- A file no longer stays "converting" when a run ends unexpectedly.
+- Files with very long names are converted; the name of the output is shortened.
+- CSV files that start with many blank lines, or that use old Mac line ends, get the right columns.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added
@@ -70,7 +101,8 @@ First public beta.
 - Interface in English, Türkçe, Русский, Deutsch, Español, Français and Português (Brasil).
 - Automatic update check, which can be turned off in Settings.
 
-[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/KeremV1/OmniMark/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/KeremV1/OmniMark/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/KeremV1/OmniMark/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/KeremV1/OmniMark/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/KeremV1/OmniMark/releases/tag/v0.2.0

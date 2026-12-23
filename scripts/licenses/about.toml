@@ -38,3 +38,11 @@ license = "MIT"
 [[nom-exif.clarify.files]]
 path = "LICENSE"
 checksum = "9cfbbedc535b1a4b73b2f7f51fd683ac6cae914f6d4bc7f271b9b230dd4e2808"
+
+# The crate contains the C sources of libopus, whose comments would be taken for license texts; its
+# LICENSE is the license of libopus. Update the checksum together with the crate.
+[opusic-sys.clarify]
+license = "BSD-3-Clause"
+[[opusic-sys.clarify.files]]
+path = "LICENSE"
+checksum = "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"

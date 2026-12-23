@@ -110,13 +110,45 @@ impl Settings {
         }
     }
 
-    /// Reads the file; a missing or unreadable file gives the defaults.
+    /// Reads the file. A missing file gives the defaults, a value that cannot be used gives the
+    /// default of that setting. A file that is not JSON is kept as `<name>.bad`, because the next
+    /// save would overwrite it.
     pub fn load(path: &Path, default_output_dir: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
-            .map(|s| s.sanitized(default_output_dir))
-            .unwrap_or_else(|| Self::defaults(default_output_dir))
+        let defaults = Self::defaults(default_output_dir);
+        let Ok(bytes) = std::fs::read(path) else {
+            return defaults;
+        };
+        // Some editors put a byte order mark in front.
+        let json = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        match serde_json::from_slice(json) {
+            Ok(serde_json::Value::Object(stored)) => {
+                Self::merged(stored).sanitized(default_output_dir)
+            }
+            _ => {
+                let mut bad = path.as_os_str().to_owned();
+                bad.push(".bad");
+                if let Err(error) = std::fs::rename(path, &bad) {
+                    eprintln!("could not keep the damaged settings file: {error}");
+                }
+                defaults
+            }
+        }
+    }
+
+    /// The defaults with every stored value that fits its setting. The output folder starts empty
+    /// (`sanitized` fills it in): a default one that is not valid Unicode has no JSON form.
+    fn merged(stored: serde_json::Map<String, serde_json::Value>) -> Self {
+        let mut settings = Self::default();
+        for (name, value) in stored {
+            let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(&settings) else {
+                break;
+            };
+            all.insert(name, value);
+            if let Ok(next) = serde_json::from_value(serde_json::Value::Object(all)) {
+                settings = next;
+            }
+        }
+        settings
     }
 
     /// Forces values into their valid ranges; an empty or relative output folder
@@ -189,6 +221,45 @@ mod tests {
         }
         let ok = Settings::defaults(dir.path()).sanitized(&default_out);
         assert_eq!(ok.output_dir, dir.path());
+    }
+
+    #[test]
+    fn one_damaged_value_does_not_reset_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let json = serde_json::json!({
+            "outputDir": dir.path(),
+            "workers": "x",
+            "ocr": { "enabled": 1 },
+            "language": "de",
+            "zipOutput": "tar",
+            "checkUpdates": false,
+            "unknown": [1]
+        });
+        std::fs::write(&path, format!("\u{feff}{json}")).unwrap();
+        let expected = Settings {
+            language: Language::De,
+            check_updates: false,
+            ..Settings::defaults(dir.path())
+        };
+        assert_eq!(Settings::load(&path, &dir.path().join("other")), expected);
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn a_file_that_is_not_json_is_kept_under_another_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        for text in ["{not json", "", "[]"] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(
+                Settings::load(&path, dir.path()),
+                Settings::defaults(dir.path())
+            );
+            assert!(!path.exists());
+            let kept = std::fs::read_to_string(dir.path().join("settings.json.bad"));
+            assert_eq!(kept.unwrap(), text);
+        }
     }
 
     #[test]

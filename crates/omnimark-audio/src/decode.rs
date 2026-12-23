@@ -2,18 +2,24 @@
 //! read is replaced with silence where its place is known, so everything after it keeps its time.
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use omnimark_core::audio::{AudioError, AudioErrorKind};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::well_known::{FORMAT_ID_FLAC, FORMAT_ID_MP3, FORMAT_ID_WAVE};
+use symphonia::core::formats::well_known::{
+    FORMAT_ID_FLAC, FORMAT_ID_MP3, FORMAT_ID_OGG, FORMAT_ID_WAVE,
+};
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::{MetadataOptions, StandardTag};
 use symphonia::core::packet::Packet;
 use symphonia::core::units::Duration;
+use symphonia_adapter_libopus::OpusDecoder;
 
 /// Sample rates outside this range come from a damaged header.
 const RATES: std::ops::RangeInclusive<u32> = 1_000..=768_000;
@@ -31,6 +37,8 @@ pub struct Source {
     stream: Stream,
     /// The stated length is exact, not an estimate from the bit rate.
     exact_length: bool,
+    /// End time of an Ogg file's last page, in timestamp units, if the file ends with that page.
+    last_page: Option<u64>,
     interleaved: Vec<f32>,
     /// Samples of silence to hand out before `held`.
     silence: u64,
@@ -77,6 +85,39 @@ fn probe(media: Box<dyn MediaSource>, hint: &Hint) -> Result<Box<dyn FormatReade
     )
 }
 
+/// Symphonia's own decoders and libopus.
+fn codecs() -> &'static CodecRegistry {
+    static CODECS: OnceLock<CodecRegistry> = OnceLock::new();
+    CODECS.get_or_init(|| {
+        let mut codecs = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut codecs);
+        codecs.register_audio_decoder::<OpusDecoder>();
+        codecs
+    })
+}
+
+/// The end time stated in the last page of an Ogg file, or `None` if the file is cut inside a page
+/// or a packet.
+fn last_ogg_page(file: &mut (impl Read + Seek)) -> std::io::Result<Option<u64>> {
+    const HEADER: usize = 27;
+    const MAX_PAGE: u64 = (HEADER + 255 + 255 * 255) as u64;
+    let length = file.seek(SeekFrom::End(0))?;
+    file.seek(SeekFrom::Start(length.saturating_sub(MAX_PAGE)))?;
+    let mut tail = Vec::new();
+    file.take(MAX_PAGE).read_to_end(&mut tail)?;
+    let ends_with_page = |at: usize| {
+        let page = &tail[at..];
+        let header = page.get(..HEADER).filter(|h| h.starts_with(b"OggS"))?;
+        let sizes = page.get(HEADER..HEADER + usize::from(header[26]))?;
+        let body: usize = sizes.iter().map(|s| usize::from(*s)).sum();
+        // A size of 255 means that the packet goes on in the next page.
+        let whole = HEADER + sizes.len() + body == page.len() && *sizes.last()? < 255;
+        let end = u64::from_le_bytes(header[6..14].try_into().ok()?);
+        (whole && end != u64::MAX).then_some(end)
+    };
+    Ok((0..tail.len()).rev().find_map(ends_with_page))
+}
+
 impl Stream {
     fn open(format: &dyn FormatReader) -> Result<Self, AudioError> {
         let no_codec = || {
@@ -93,7 +134,7 @@ impl Stream {
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(no_codec)?;
-        let decoder = symphonia::default::get_codecs()
+        let decoder = codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| error(AudioErrorKind::UnsupportedFormat, e))?;
         // An MP4 file states the rate twice, and the decoder follows the inner one.
@@ -133,6 +174,10 @@ impl Source {
                     .is_some_and(|t| t.duration.is_some())
             });
         }
+        if source.format.format_info().format == FORMAT_ID_OGG {
+            source.last_page =
+                last_ogg_page(&mut open()?).map_err(|e| error(AudioErrorKind::Io, e))?;
+        }
         Ok(source)
     }
 
@@ -148,6 +193,8 @@ impl Source {
             error(kind, e)
         })?;
 
+        /// Characters kept of a title, artist or album.
+        const MAX_TAG: usize = 500;
         let (mut title, mut artist, mut album) = (None, None, None);
         if let Some(revision) = format.metadata().skip_to_latest() {
             for tag in &revision.media.tags {
@@ -159,7 +206,7 @@ impl Source {
                 };
                 let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
                 if slot.is_none() && !value.is_empty() {
-                    *slot = Some(value);
+                    *slot = Some(value.chars().take(MAX_TAG).collect());
                 }
             }
         }
@@ -167,6 +214,7 @@ impl Source {
         let stream = Stream::open(format.as_ref())?;
         Ok(Self {
             exact_length: format.format_info().format != FORMAT_ID_MP3,
+            last_page: None,
             seconds: stream.end,
             format,
             stream,
@@ -238,6 +286,12 @@ impl Source {
                 {
                     return Ok(false)
                 }
+                // WhatsApp does not mark the last page of a voice message as the last.
+                Err(Error::IoError(e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof && self.read_last_page() =>
+                {
+                    return Ok(false)
+                }
                 Err(e) => {
                     self.damaged(e);
                     return Ok(false);
@@ -302,6 +356,13 @@ impl Source {
         frames > 0
     }
 
+    /// An Ogg file ends with a whole page, and the audio was read up to its end.
+    fn read_last_page(&self) -> bool {
+        let position = self.stream.position.unwrap_or(0.0);
+        self.last_page
+            .is_some_and(|end| end as f64 * self.stream.unit - position <= END_TOLERANCE)
+    }
+
     /// Notes audio missing at the end of the current stream.
     fn check_end(&mut self) {
         let position = self.stream.position.unwrap_or(0.0);
@@ -315,7 +376,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Cursor, Read, Seek, SeekFrom};
+    use std::io::Cursor;
 
     const SECONDS: f64 = 6.44;
 
@@ -352,13 +413,14 @@ mod tests {
         assert!((seconds - expected).abs() < 0.15, "{seconds} {expected}");
     }
 
-    const INTACT: [(&str, &str); 6] = [
+    const INTACT: [(&str, &str); 7] = [
         ("a.wav", "markitdown/files/test.wav"),
         ("a.mp3", "markitdown/files/test.mp3"),
         ("a.m4a", "markitdown/files/test.m4a"),
         ("b.m4a", "audio/alac.m4a"),
         ("a.flac", "audio/count.flac"),
         ("a.ogg", "audio/count.ogg"),
+        ("a.opus", "audio/opus.opus"),
     ];
 
     #[test]
@@ -424,6 +486,7 @@ mod tests {
         for (name, file) in [
             ("a.mp3", "markitdown/files/test.mp3"),
             ("a.ogg", "audio/count.ogg"),
+            ("a.opus", "audio/opus.opus"),
         ] {
             let one = fixture(file);
             let (seconds, _, damaged) = read(name, &[one.clone(), one].concat());
@@ -446,6 +509,26 @@ mod tests {
             let bytes = fixture(file);
             let (seconds, _, damaged) = read(name, &bytes[..bytes.len() * 7 / 10]);
             assert!(damaged && seconds < 5.0, "{file}: {seconds}");
+        }
+    }
+
+    #[test]
+    fn an_ogg_file_without_an_end_mark_is_intact_if_its_last_page_is() {
+        for (name, file) in [("a.ogg", "audio/count.ogg"), ("a.opus", "audio/opus.opus")] {
+            let whole = fixture(file);
+            let pages: Vec<_> = (0..whole.len())
+                .filter(|at| whole[*at..].starts_with(b"OggS"))
+                .collect();
+            // Only the last page has the mark, so the file without that page has none.
+            let last = *pages.last().unwrap();
+            let bytes = &whole[..last];
+            let (seconds, _, damaged) = read(name, bytes);
+            assert!(!damaged && seconds > 3.0, "{file}: {seconds}");
+
+            assert!(read(name, &bytes[..last - 1]).2, "{file}: cut in a page");
+            let mut broken = bytes.to_vec();
+            broken[last - 1] ^= 1;
+            assert!(read(name, &broken).2, "{file}: unreadable last page");
         }
     }
 

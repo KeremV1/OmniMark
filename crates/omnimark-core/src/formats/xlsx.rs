@@ -7,10 +7,12 @@ use quick_xml::events::Event;
 
 use crate::archive::Archive;
 use crate::error::{ConvertError, Result};
+use crate::formats::sheet_guard;
 use crate::markdown::{self, MAX_TABLE_CELLS, MAX_TABLE_COLUMNS};
 use crate::ocr::{block_markdown, DocumentOcr};
 use crate::ooxml::{parse_relationships, rels_path_for, resolve_part};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::xml;
 use crate::{Document, FileInfo, Input};
 
@@ -39,8 +41,13 @@ impl Converter for XlsxConverter {
     }
 
     fn convert(&self, input: &Input, ctx: &mut ConvertContext<'_>) -> Result<Document> {
+        sheet_guard::check(&input.bytes, ctx)?;
         let mut workbook = open_workbook_auto_from_rs(Cursor::new(input.bytes.as_slice()))
             .map_err(ConvertError::corrupt)?;
+        // The binary format is not supported, whatever the file is called.
+        if matches!(workbook, Sheets::Xlsb(_)) {
+            return Err(ConvertError::Unsupported);
+        }
         let extension = input
             .path
             .extension()
@@ -63,11 +70,11 @@ impl Converter for XlsxConverter {
         for (index, (name, visible)) in sheets.iter().enumerate() {
             ctx.check_cancel()?;
             if !visible {
-                warnings.push(format!("Hidden sheet skipped: {name}"));
+                warnings.push(Warning::HiddenSheet { name: name.clone() });
                 continue;
             }
             let Some((grid, cut)) = sheet_grid(&mut workbook, name, ctx)? else {
-                warnings.push(format!("Sheet {name} is too large and was skipped."));
+                warnings.push(Warning::SheetTooLarge { name: name.clone() });
                 continue;
             };
             let grid = trim_grid(grid);
@@ -86,7 +93,7 @@ impl Converter for XlsxConverter {
                     }
                     Ok(_) => {}
                     Err(ConvertError::Cancelled) => return Err(ConvertError::Cancelled),
-                    Err(_) => warnings.push(format!("Images on sheet {name} could not be read.")),
+                    Err(_) => warnings.push(Warning::SheetImages { name: name.clone() }),
                 }
             }
             parts.push(section);
@@ -95,10 +102,10 @@ impl Converter for XlsxConverter {
         let mut document = Document::new(parts.join("\n\n"));
         document.warnings = warnings;
         if truncated {
-            document.warn_once(markdown::TABLE_WARNING);
+            document.warn_once(Warning::TableTruncated);
         }
         for warning in notes.warnings {
-            document.warn_once(&warning);
+            document.warn_once(warning);
         }
         Ok(document)
     }
@@ -113,9 +120,8 @@ fn sheet_grid(
 ) -> Result<Option<(Vec<Vec<String>>, bool)>> {
     match workbook {
         Sheets::Xlsx(xlsx) => xlsx_grid(xlsx, name, ctx),
-        // Residual risk: calamine parses XLS and ODS sheets into dense ranges while the workbook
-        // opens (`Range::from_sparse`), before any check here can run; ODS caps that at 100M
-        // cells, XLS has no cap. Only the copy into strings below is bounded.
+        // calamine built the dense grid of XLS and ODS sheets when it opened the workbook;
+        // `sheet_guard` bounded its size before that.
         other => {
             let range = other.worksheet_range(name).map_err(ConvertError::corrupt)?;
             let (height, width) = range.get_size();
@@ -614,7 +620,7 @@ mod tests {
         let doc = convert_bytes(workbook(&[("Big", sparse), ("Small", normal)]));
         assert_eq!(
             doc.warnings,
-            vec!["Sheet Big is too large and was skipped.".to_string()]
+            [Warning::SheetTooLarge { name: "Big".into() }]
         );
         assert_eq!(doc.markdown, "## Small\n\n| 7 | 8 |\n| --- | --- |");
     }
@@ -624,7 +630,7 @@ mod tests {
         // ALL is column 1000 and BXX column 2000: the bounding box is small but too wide.
         let wide = r#"<row r="1"><c r="A1"><v>1</v></c><c r="ALL1"><v>9</v></c><c r="BXX1"><v>2</v></c></row><row r="2"><c r="A2"><v>3</v></c></row>"#;
         let doc = convert_bytes(workbook(&[("One", wide), ("Two", wide)]));
-        assert_eq!(doc.warnings, vec![markdown::TABLE_WARNING.to_string()]);
+        assert_eq!(doc.warnings, [Warning::TableTruncated]);
         let header = doc.markdown.lines().nth(2).unwrap();
         assert_eq!(header.matches('|').count(), markdown::MAX_TABLE_COLUMNS + 1);
         assert!(header.starts_with("| 1 |"));

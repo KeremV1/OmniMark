@@ -268,7 +268,12 @@ fn external_image_relationships_are_never_read_even_if_the_target_exists() {
     assert_eq!(doc.markdown, "![pic]()\n\n![pic]()");
     assert_eq!(
         doc.warnings,
-        vec!["Linked image not embedded: media/secret.png".to_string(); 2]
+        vec![
+            Warning::LinkedImage {
+                target: "media/secret.png".into()
+            };
+            2
+        ]
     );
 }
 
@@ -300,7 +305,7 @@ fn malformed_styles_warn_but_conversion_continues() {
     let (md, doc) = run_body(&p("<w:r><w:t>still here</w:t></w:r>"), &mut parts);
     assert_eq!(md, "still here");
     assert_eq!(doc.warnings.len(), 2, "{:?}", doc.warnings);
-    assert!(doc.warnings[0].starts_with("Styles could not be fully read"));
+    assert_eq!(doc.warnings[0], Warning::StylesIncomplete);
 }
 
 #[test]
@@ -312,7 +317,7 @@ fn corrupt_notes_are_skipped_with_a_warning() {
     );
     let (md, doc) = run_body(&p("<w:r><w:t>body</w:t></w:r>"), &mut parts);
     assert_eq!(md, "body");
-    assert!(doc.warnings[0].starts_with("Notes could not be read"));
+    assert!(matches!(doc.warnings[0], Warning::NotesUnreadable { .. }));
 }
 
 #[test]
@@ -339,7 +344,7 @@ fn huge_grid_spans_are_capped_with_one_warning() {
         header.matches('|').count(),
         crate::markdown::MAX_TABLE_COLUMNS + 1
     );
-    assert_eq!(doc.warnings, vec!["Large table truncated.".to_string()]);
+    assert_eq!(doc.warnings, [Warning::TableTruncated]);
 }
 
 fn convert_docx_ocr(bytes: Vec<u8>) -> Document {

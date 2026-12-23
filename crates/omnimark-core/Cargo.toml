@@ -42,6 +42,7 @@ fs4 = { workspace = true, optional = true }
 windows = { workspace = true, optional = true }
 
 [dev-dependencies]
+cfb.workspace = true
 tempfile.workspace = true
 regex.workspace = true
 ab_glyph.workspace = true

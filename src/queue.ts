@@ -1,4 +1,4 @@
-import type { AppError, ConvertEvent, FileEntry, FileKind, ZipInfo } from './api';
+import type { AppError, ConvertEvent, FileEntry, FileKind, Warning, ZipInfo } from './api';
 
 export type Status = 'pending' | 'converting' | 'done' | 'failed' | 'cancelled' | 'unsupported';
 export type Filter = 'all' | 'done' | 'failed' | 'pending';
@@ -14,7 +14,7 @@ export interface QueueItem {
   output?: string;
   /** A finished `.zip`: `output` is then the combined file, a folder or a zip (see `zip.mode`). */
   zip?: ZipInfo;
-  warnings: string[];
+  warnings: Warning[];
   error?: AppError;
 }
 
@@ -99,9 +99,16 @@ export function startablePaths(state: QueueState, paths: string[]): string[] {
   return state.items.filter((i) => wanted.has(i.path) && startable(state, i)).map((i) => i.path);
 }
 
-/** Selected files that can be (re)converted now, in queue order. */
+/** Every selected file is already finished, so converting means converting them again. */
+export function isReconvert(state: QueueState): boolean {
+  const selected = state.items.filter((i) => i.selected);
+  return selected.length > 0 && selected.every((i) => i.status === 'done');
+}
+
+/** Selected files to convert now, in queue order. Finished ones only when nothing else is selected. */
 export function convertiblePaths(state: QueueState): string[] {
-  return state.items.filter((i) => i.selected && startable(state, i)).map((i) => i.path);
+  const again = isReconvert(state);
+  return state.items.filter((i) => i.selected && startable(state, i) && (again || i.status !== 'done')).map((i) => i.path);
 }
 
 /** Resets the given files to pending and marks the queue as running. */
@@ -115,14 +122,15 @@ export function beginBatch(state: QueueState, paths: string[]): QueueState {
   return { ...next, running: true };
 }
 
-/** Marks the run as over; used when `convert()` settles, whether or not `finished` arrived. */
-export function endBatch(state: QueueState): QueueState {
-  return { ...state, running: false };
+/** Stops the run and fails every item that is still mid-conversion, so none looks busy forever. */
+export function failBatch(state: QueueState, error: AppError): QueueState {
+  const next = mapItems(state, (i) => (i.status === 'converting' ? { ...i, status: 'failed', error } : i));
+  return { ...next, running: false };
 }
 
-/** `convert()` rejected: stop the run and fail every item that was still mid-conversion. */
-export function failBatch(state: QueueState, error: AppError): QueueState {
-  return endBatch(mapItems(state, (i) => (i.status === 'converting' ? { ...i, status: 'failed', error } : i)));
+/** `convert()` settled. A result that arrives after this still replaces the error of its item. */
+export function endBatch(state: QueueState): QueueState {
+  return failBatch(state, { kind: 'interrupted', message: 'the run ended without a result for this file' });
 }
 
 /** Selected items that may leave the list now (converting ones stay). */

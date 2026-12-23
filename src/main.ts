@@ -104,12 +104,19 @@ audio.subscribe((state) => {
   setView({ audio: state, queue });
 });
 
+/** What to say about files that were not added, if anything. */
+function addedNotice(truncated: boolean, skipped: number): View['notice'] {
+  if (truncated) return { tone: 'info', text: t('notice.truncated', { n: FOLDER_FILE_LIMIT }) };
+  if (skipped > 0) return { tone: 'info', text: skipped === 1 ? t('notice.skipped1') : t('notice.skipped', { n: skipped }) };
+  return null;
+}
+
 function addPaths(paths: string[]): void {
   inspectFiles(paths)
-    .then(({ entries, truncated }) => {
+    .then(({ entries, truncated, skipped }) => {
       setView({
         queue: addEntries(view.queue, entries),
-        notice: truncated ? { tone: 'info', text: t('notice.truncated', { n: FOLDER_FILE_LIMIT }) } : view.notice,
+        notice: addedNotice(truncated, skipped) ?? view.notice,
       });
     })
     .catch(actions.fail);
@@ -125,7 +132,7 @@ function convertPaths(requested: string[]): void {
   if (paths.length === 0 || view.queue.running || view.audio.updating !== null) return;
   setView({ queue: beginBatch(view.queue, paths), notice: null });
   audio.setConverting(true);
-  convert(paths, t('audio.noSpeech'), onConvertEvent)
+  convert(paths, t('warning.noSpeech'), onConvertEvent)
     .then(() => setView({ queue: endBatch(view.queue) }))
     .catch((err: unknown) => {
       const error: AppError = isAppError(err) ? err : { kind: 'io', message: String(err) };

@@ -60,7 +60,7 @@ fn converts_a_text_file_and_never_overwrites() {
 }
 
 #[test]
-fn pdf_uses_vendor_pdfium_from_the_current_dir_by_default() {
+fn pdfium_is_never_loaded_from_the_current_folder() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let vendored = root
         .join("vendor/pdfium")
@@ -69,9 +69,14 @@ fn pdf_uses_vendor_pdfium_from_the_current_dir_by_default() {
         eprintln!("skipped: run scripts/fetch-pdfium first");
         return;
     }
+    // Loading this file would fail, so a successful conversion used the library of the build.
+    let downloads = tempfile::tempdir().unwrap();
+    let planted = downloads.path().join("vendor/pdfium");
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::write(planted.join(vendored.file_name().unwrap()), "planted").unwrap();
     let out = tempfile::tempdir().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_omnimark"))
-        .current_dir(&root)
+        .current_dir(downloads.path())
         .env_remove("OMNIMARK_PDFIUM_PATH")
         .args(["convert", "--stdout"])
         .arg(fixture("test.pdf"))
@@ -282,7 +287,7 @@ fn audio_without_a_model_names_the_command_and_other_files_convert() {
 }
 
 #[test]
-fn an_opus_file_is_refused_with_the_reason() {
+fn an_opus_file_asks_for_a_speech_model() {
     let dir = tempfile::tempdir().unwrap();
     let voice = dir.path().join("voice.ogg");
     let opus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
@@ -296,11 +301,7 @@ fn an_opus_file_is_refused_with_the_reason() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("Opus audio (WhatsApp and Telegram voice messages) is not supported"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("MP3 or M4A"), "{stderr}");
+    assert!(stderr.contains("models fetch whisper-advanced"), "{stderr}");
 }
 
 /// A stand-in for the speech helper: a script that waits for the request and sends `replies`.

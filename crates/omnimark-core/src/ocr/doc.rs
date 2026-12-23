@@ -7,14 +7,10 @@ use super::{decode, OcrCache, OcrEngine, OcrImage, OcrLanguage};
 use crate::cancel::CancelToken;
 use crate::document::{ConvertOptions, Document};
 use crate::error::{ConvertError, Result};
-
-/// Added once per document when an image cannot be decoded for OCR.
-pub const DECODE_WARNING: &str = "Some images could not be read for OCR and were skipped.";
+use crate::warning::Warning;
 
 /// Most engine calls (cache hits are free) made for one document.
 pub const MAX_OCR_IMAGES: usize = 1000;
-/// Added once per document when [`MAX_OCR_IMAGES`] is reached.
-pub const OCR_LIMIT_WARNING: &str = "OCR stopped after 1000 images in this document.";
 
 /// The batch's engine, the language and a cache that lives for one document.
 pub struct DocumentOcr {
@@ -59,7 +55,7 @@ impl DocumentOcr {
             Ok(Some(image)) => self.run(&image, doc)?,
             Ok(None) => None,
             Err(_) => {
-                doc.warn_once(DECODE_WARNING);
+                doc.warn_once(Warning::OcrImagesSkipped);
                 None
             }
         };
@@ -88,7 +84,9 @@ impl DocumentOcr {
     fn limit_reached(&self, doc: &mut Document) -> bool {
         let reached = self.calls >= MAX_OCR_IMAGES;
         if reached {
-            doc.warn_once(OCR_LIMIT_WARNING);
+            doc.warn_once(Warning::OcrLimit {
+                limit: MAX_OCR_IMAGES,
+            });
         }
         reached
     }
@@ -103,7 +101,9 @@ impl DocumentOcr {
             Ok(text) => Ok(clean_text(&text)),
             Err(OcrError::Cancelled) => Err(ConvertError::Cancelled),
             Err(error) => {
-                doc.warn_once(&format!("Image OCR failed: {error}"));
+                doc.warn_once(Warning::OcrFailed {
+                    reason: error.to_string(),
+                });
                 Ok(None)
             }
         }
@@ -179,7 +179,9 @@ mod tests {
         );
         assert_eq!(
             doc.warnings,
-            vec!["Image OCR failed: OCR failed: boom".to_string()]
+            [Warning::OcrFailed {
+                reason: "OCR failed: boom".into()
+            }]
         );
     }
 
@@ -191,7 +193,7 @@ mod tests {
         let cancel = CancelToken::new();
         assert_eq!(ocr.image_bytes(b"junk", &cancel, &mut doc).unwrap(), None);
         assert_eq!(ocr.image_bytes(b"junk2", &cancel, &mut doc).unwrap(), None);
-        assert_eq!(doc.warnings, vec![DECODE_WARNING.to_string()]);
+        assert_eq!(doc.warnings, [Warning::OcrImagesSkipped]);
         assert_eq!(engine.calls(), 0);
     }
 
@@ -247,7 +249,12 @@ mod tests {
         assert_eq!(ocr.image_bytes(b"junk", &cancel, &mut doc).unwrap(), None);
         ocr.image_bytes(&png(5001), &cancel, &mut doc).unwrap();
         assert_eq!(engine.calls(), MAX_OCR_IMAGES);
-        assert_eq!(doc.warnings, vec![OCR_LIMIT_WARNING.to_string()]);
+        assert_eq!(
+            doc.warnings,
+            [Warning::OcrLimit {
+                limit: MAX_OCR_IMAGES
+            }]
+        );
     }
 
     #[test]

@@ -10,6 +10,8 @@ pub const MAX_ENTRIES: usize = 10_000;
 pub const MAX_TOTAL_UNCOMPRESSED: u64 = 1024 * 1024 * 1024;
 /// Largest single entry that is decompressed; the declared size is never trusted beyond it.
 pub const MAX_ENTRY_UNCOMPRESSED: u64 = 256 * 1024 * 1024;
+/// Largest buffer that is reserved because an entry declares its size.
+const MAX_RESERVED: u64 = 16 * 1024 * 1024;
 
 pub struct Archive<'a> {
     zip: ZipArchive<Cursor<&'a [u8]>>,
@@ -119,8 +121,8 @@ impl<'a> Archive<'a> {
         if file.size() > limit {
             return Err(too_big(limit, self.budget));
         }
-        // The declared size is only a hint: it may lie, so it never sizes the buffer beyond the limit.
-        let mut buf = Vec::with_capacity(file.size().min(limit) as usize);
+        // The declared size may lie, so only a modest buffer is reserved for it.
+        let mut buf = Vec::with_capacity(file.size().min(limit).min(MAX_RESERVED) as usize);
         (&mut file).take(limit + 1).read_to_end(&mut buf)?;
         if buf.len() as u64 > limit {
             return Err(too_big(limit, self.budget));

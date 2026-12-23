@@ -128,7 +128,29 @@ impl OutputAllocator {
     }
 }
 
-/// Replaces characters that are invalid in file names on Windows, macOS or Linux.
+/// Longest stem of an output file. File systems allow 255 (UTF-16 units on Windows and macOS, bytes on
+/// Linux); the rest is for `_assets`, ` (2)` and the name of the temporary file.
+const MAX_STEM: usize = 200;
+
+/// `text` up to the last character that ends within `MAX_STEM`.
+fn shortened(text: &str) -> &str {
+    let unit = if cfg!(target_os = "linux") {
+        char::len_utf8
+    } else {
+        char::len_utf16
+    };
+    let mut used = 0;
+    for (at, c) in text.char_indices() {
+        used += unit(c);
+        if used > MAX_STEM {
+            return &text[..at];
+        }
+    }
+    text
+}
+
+/// Replaces characters that are invalid in file names on Windows, macOS or Linux, and shortens names
+/// that would be too long with their new ending.
 pub fn sanitize_stem(stem: &str) -> String {
     let cleaned: String = stem
         .chars()
@@ -140,7 +162,9 @@ pub fn sanitize_stem(stem: &str) -> String {
             }
         })
         .collect();
-    let trimmed = cleaned.trim_end_matches(['.', ' ']).trim();
+    let trimmed = shortened(cleaned.trim())
+        .trim_end_matches(['.', ' '])
+        .trim();
     if trimmed.is_empty() {
         "document".to_string()
     } else if is_reserved_on_windows(trimmed) {
@@ -240,6 +264,29 @@ mod tests {
         assert_eq!(sanitize_stem("com1"), "_com1");
         assert_eq!(sanitize_stem("COM0"), "COM0");
         assert_eq!(sanitize_stem("console"), "console");
+    }
+
+    #[test]
+    fn long_stems_are_cut_between_characters() {
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(sanitize_stem(&"a".repeat(300)), "a".repeat(200));
+        let turkish = if linux { 100 } else { 200 };
+        assert_eq!(sanitize_stem(&"ş".repeat(300)), "ş".repeat(turkish));
+        let emoji = format!("{}😀b", "a".repeat(199));
+        assert_eq!(sanitize_stem(&emoji), "a".repeat(199));
+        assert_eq!(
+            sanitize_stem(&format!("{}. b", "a".repeat(198))),
+            "a".repeat(198)
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        let alloc = OutputAllocator::new(tmp.path());
+        let source = format!("{}.pdf", "ş".repeat(240));
+        for _ in 0..2 {
+            let target = alloc.allocate(Path::new(&source));
+            write_atomic(&target.markdown_path, "x").unwrap();
+            std::fs::create_dir_all(&target.assets_dir).unwrap();
+        }
     }
 
     #[test]

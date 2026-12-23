@@ -7,6 +7,13 @@ use serde::Serialize;
 use crate::error::ConvertError;
 use crate::info::FileInfo;
 
+/// Sound and video that OmniMark cannot read, for files whose content does not say what they are.
+const OTHER_AUDIO: [&str; 10] = [
+    "aac", "ac3", "aif", "aiff", "amr", "ape", "caf", "mka", "spx", "wma",
+];
+const VIDEO: [&str; 13] = [
+    "3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogv", "webm", "wmv",
+];
 /// Bytes inspected by the "is this text?" heuristic.
 const TEXT_SNIFF_LEN: usize = 8 * 1024;
 /// The first pages of an Ogg file name its streams.
@@ -44,9 +51,9 @@ pub fn mime_for_extension(ext: &str) -> Option<&'static str> {
         "heic" => "image/heic",
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
-        "m4a" => "audio/mp4",
+        "m4a" | "m4b" => "audio/mp4",
         "flac" => "audio/flac",
-        "ogg" => "audio/ogg",
+        "ogg" | "oga" | "opus" => "audio/ogg",
         _ => return None,
     })
 }
@@ -57,6 +64,12 @@ pub fn sniff(bytes: &[u8]) -> Option<FileInfo> {
         return Some(FileInfo {
             extension: Some("ogv".into()),
             mime: Some("video/ogg".into()),
+        });
+    }
+    if has_ogg_stream(bytes, b"Speex   ") {
+        return Some(FileInfo {
+            extension: Some("spx".into()),
+            mime: Some("audio/speex".into()),
         });
     }
     if let Some(kind) = infer::get(bytes) {
@@ -84,36 +97,35 @@ fn has_ogg_stream(bytes: &[u8], mark: &[u8]) -> bool {
 }
 
 /// Content that an audio extension must not claim: a document, image or video with the wrong name,
-/// and Ogg files without a decoder here (Opus, video). Plain text proves nothing, and the MP4 family
-/// uses the same marks for audio and video.
+/// and audio without a decoder here. Plain text proves nothing, and the MP4 family uses the same
+/// marks for audio and video.
 fn is_not_audio(mime: &str) -> bool {
     match mime {
-        "audio/opus" => true,
+        "audio/speex" | "audio/amr" | "audio/midi" | "audio/x-aiff" | "audio/x-ape"
+        | "audio/x-dsf" => true,
         "text/plain" | "video/mp4" | "video/x-m4v" | "video/quicktime" => false,
         _ => !mime.starts_with("audio/"),
     }
 }
 
-/// Why a file that no converter takes is refused. Audio gets a reason the user can act on.
+/// Why a file that no converter takes is refused. Audio and video get a reason the user can act on.
 pub fn refusal(path: &Path, head: &[u8]) -> ConvertError {
-    if is_ogg_opus(head) {
-        return ConvertError::UnsupportedOpus;
-    }
-    // WMA and WMV files have the same content type.
-    let is_audio = extension_of(path).as_deref() == Some("wma")
-        || sniff(head)
-            .and_then(|content| content.mime)
-            .is_some_and(|mime| mime.starts_with("audio/"));
-    if is_audio {
+    let extension = extension_of(path);
+    let named = |list: &[&str]| extension.as_deref().is_some_and(|e| list.contains(&e));
+    let content = sniff(head).and_then(|content| content.mime);
+    let is_media = match content.as_deref() {
+        Some(mime) => mime.starts_with("audio/") || mime.starts_with("video/"),
+        None => named(&OTHER_AUDIO) || named(&VIDEO),
+    };
+    let sounds = content.is_some_and(|mime| mime.starts_with("audio/"));
+    // Some containers hold both (WMA and WMV, MKA and MKV), so the name decides first.
+    if !is_media {
+        ConvertError::Unsupported
+    } else if named(&OTHER_AUDIO) || (sounds && !named(&VIDEO)) {
         ConvertError::UnsupportedAudio
     } else {
-        ConvertError::Unsupported
+        ConvertError::UnsupportedVideo
     }
-}
-
-/// Looks at all streams the file starts with; `infer` sees only the first one.
-pub(crate) fn is_ogg_opus(bytes: &[u8]) -> bool {
-    has_ogg_stream(bytes, b"OpusHead") && !is_ogg_video(bytes)
 }
 
 fn looks_like_text(bytes: &[u8]) -> bool {
@@ -315,34 +327,56 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_names_opus_only_when_the_file_holds_it() {
-        let read = |name: &str| {
-            std::fs::read(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../tests/fixtures/audio")
-                    .join(name),
-            )
-            .unwrap()
-        };
+    fn a_refusal_says_when_the_file_is_audio_or_video() {
         let kind = |name: &str, head: &[u8]| refusal(Path::new(name), head).kind();
-        let opus = read("opus.opus");
-        for name in ["voice.opus", "WhatsApp Ptt.ogg", "voice.mp3", "voice"] {
-            assert_eq!(kind(name, &opus), ErrorKind::UnsupportedOpus, "{name}");
-        }
-        // The name alone proves nothing.
-        assert_eq!(kind("voice.opus", b"\0\0\0"), ErrorKind::Unsupported);
-
-        let audio = ErrorKind::UnsupportedAudio;
-        assert_eq!(kind("a.amr", b"#!AMR\n\x3c\0\0\0\0\0"), audio);
-        assert_eq!(kind("a.ogg", &read("count.ogg")), audio);
         let asf = b"\x30\x26\xB2\x75\x8E\x66\xCF\x11\xA6\xD9";
-        assert_eq!(kind("a.wma", asf), audio);
+        let mut matroska = b"\x1a\x45\xdf\xa3\x42\x82\x88matroska".to_vec();
+        matroska.resize(300, 0);
+        let mut ogg = b"OggS".to_vec();
+        ogg.resize(28, 0);
+        let speex = [ogg.as_slice(), b"Speex   1.2"].concat();
+        let theora = [ogg.as_slice(), b"\x80theora"].concat();
+        let unknown = [0; 16];
 
-        assert_eq!(kind("a.wmv", asf), ErrorKind::Unsupported);
-        assert_eq!(kind("a.xyz", &[0; 16]), ErrorKind::Unsupported);
-        let mut video = opus[..64].to_vec();
-        video.extend_from_slice(b"\x80theora");
-        assert_eq!(kind("a.ogv", &video), ErrorKind::Unsupported);
+        for (name, head) in [
+            ("a.amr", b"#!AMR\n\x3c\0\0\0\0\0".as_slice()),
+            ("a", b"#!AMR\n\x3c\0\0\0\0\0"),
+            ("a.wma", asf),
+            ("a.mka", &matroska),
+            ("a.ogg", &speex),
+            ("a.spx", &speex),
+            ("a.caf", &unknown),
+            ("a.AC3", &unknown),
+        ] {
+            assert_eq!(kind(name, head), ErrorKind::UnsupportedAudio, "{name}");
+        }
+        for (name, head) in [
+            ("a.wmv", asf.as_slice()),
+            ("a.mkv", &matroska),
+            ("a.ogv", &theora),
+            ("a.ogg", &theora),
+            ("a.mp4", b"\0\0\0\x18ftypmp42\0\0\0\0"),
+            ("a", b"\0\0\0\x18ftypmp42\0\0\0\0"),
+            ("a.webm", &unknown),
+        ] {
+            assert_eq!(kind(name, head), ErrorKind::UnsupportedVideo, "{name}");
+        }
+        assert_eq!(kind("a.xyz", &unknown), ErrorKind::Unsupported);
+        // An archive or a program with the name of a video.
+        assert_eq!(kind("a.mp4", b"Rar!\x1a\x07\0\0"), ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn audio_without_a_decoder_is_refused_before_a_model_is_asked_for() {
+        let mut speex = b"OggS".to_vec();
+        speex.resize(28, 0);
+        speex.extend_from_slice(b"Speex   1.2");
+        let accepted = |name: &str, head: &[u8]| {
+            crate::formats::default_registry(&Default::default()).accepts_any(Path::new(name), head)
+        };
+        assert!(!accepted("a.ogg", &speex));
+        assert!(!accepted("a.mp3", b"#!AMR\n\x3c\0\0\0\0\0"));
+        assert!(accepted("a.mp3", b"\xff\xfb\x90\x64\0\0"));
     }
 
     #[test]

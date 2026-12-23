@@ -559,9 +559,7 @@ kbd {
 }
 
 .warn-count {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
   font-weight: 500;
 }
 
@@ -583,6 +581,20 @@ kbd {
   transform-origin: left center;
   transform: scaleX(0);
   transition: transform 160ms ease-out;
+}
+
+/* No progress is known yet: a part of the bar travels along it. */
+.bar.is-waiting .bar-fill {
+  width: 35%;
+  transform: none;
+  transition: none;
+  animation: bar-waiting 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes bar-waiting {
+  to {
+    transform: translateX(186%);
+  }
 }
 
 .pct {
@@ -1405,6 +1417,11 @@ body.is-dragging::after {
   *::after {
     animation: none !important;
     transition: none !important;
+  }
+
+  .bar.is-waiting .bar-fill {
+    width: 100%;
+    opacity: 0.4;
   }
 }
 

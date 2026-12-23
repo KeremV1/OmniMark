@@ -11,6 +11,7 @@ use crate::archive::Archive;
 use crate::error::{ConvertError, Result};
 use crate::ooxml::{parse_relationships, Relationship};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 pub(crate) use body::render_body;
@@ -59,7 +60,7 @@ pub(crate) struct DocxParts<'a> {
     /// OCR helper for embedded pictures; `None` when OCR is off.
     ocr: Option<crate::ocr::DocumentOcr>,
     /// Non-fatal problems found while loading parts; moved into the document by `render_body`.
-    warnings: Vec<String>,
+    warnings: Vec<Warning>,
 }
 
 impl<'a> DocxParts<'a> {
@@ -115,16 +116,14 @@ impl<'a> DocxParts<'a> {
     fn set_styles(&mut self, xml: &[u8]) {
         self.styles = Styles::parse(xml);
         if self.styles.incomplete {
-            self.warnings
-                .push("Styles could not be fully read; headings may be missing.".into());
+            self.warnings.push(Warning::StylesIncomplete);
         }
     }
 
     fn set_numbering(&mut self, xml: &[u8]) {
         self.numbering = Numbering::parse(xml);
         if self.numbering.incomplete {
-            self.warnings
-                .push("Numbering could not be fully read; list markers may be wrong.".into());
+            self.warnings.push(Warning::NumberingIncomplete);
         }
     }
 
@@ -136,9 +135,9 @@ impl<'a> DocxParts<'a> {
                     self.rels.insert(rel.id.clone(), rel);
                 }
             }
-            Err(error) => self.warnings.push(format!(
-                "Relationships could not be read; links and images are lost ({error})."
-            )),
+            Err(error) => self.warnings.push(Warning::LinksLost {
+                reason: error.to_string(),
+            }),
         }
     }
 

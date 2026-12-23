@@ -28,7 +28,7 @@ pub struct Segment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioErrorKind {
-    /// Container or codec without a decoder (for example Opus).
+    /// Container or codec without a decoder (for example Speex).
     UnsupportedFormat,
     Corrupt,
     /// The file could not be opened or read.
@@ -87,12 +87,12 @@ mod tests {
             r#"{"type":"segment","startMs":0,"endMs":1500,"text":"çok \"iyi\"\n"}"#
         );
         assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), reply);
-        let error = r#"{"type":"error","kind":"unsupportedFormat","message":"opus"}"#;
+        let error = r#"{"type":"error","kind":"unsupportedFormat","message":"speex"}"#;
         assert_eq!(
             serde_json::from_str::<Reply>(error).unwrap(),
             Reply::Error {
                 kind: AudioErrorKind::UnsupportedFormat,
-                message: "opus".into()
+                message: "speex".into()
             }
         );
     }

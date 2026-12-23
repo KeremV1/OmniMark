@@ -9,6 +9,7 @@ import {
   emptyQueue,
   endBatch,
   failBatch,
+  isReconvert,
   removablePaths,
   removePaths,
   selectionState,
@@ -22,7 +23,7 @@ import {
   visibleItems,
   type QueueState,
 } from './queue';
-import type { FileEntry } from './api';
+import type { FileEntry, Warning } from './api';
 
 const entry = (path: string, supported = true): FileEntry => ({ path, name: path.split('/').pop()!, kind: supported ? 'pdf' : 'image', size: 10, supported });
 
@@ -44,11 +45,11 @@ describe('queue', () => {
     s = applyEvent(s, { event: 'fileStarted', data: { path: '/a.pdf' } });
     s = applyEvent(s, { event: 'progress', data: { path: '/a.pdf', fraction: 0.5 } });
     expect(s.items[0]).toMatchObject({ status: 'converting', progress: 0.5 });
-    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/out/a.md', warnings: ['w'] } });
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/out/a.md', warnings: [{ kind: 'noSpeech' }] } });
     s = applyEvent(s, { event: 'fileFailed', data: { path: '/c.pdf', kind: 'corrupt', message: 'bad' } });
     s = applyEvent(s, { event: 'finished', data: { ok: 1, failed: 1, cancelled: 0 } });
     expect(s.running).toBe(false);
-    expect(s.items[0]).toMatchObject({ status: 'done', output: '/out/a.md', warnings: ['w'], progress: 1 });
+    expect(s.items[0]).toMatchObject({ status: 'done', output: '/out/a.md', warnings: [{ kind: 'noSpeech' }], progress: 1 });
     expect(s.items[1]).toMatchObject({ status: 'failed', error: { kind: 'corrupt', message: 'bad' } });
     expect(counts(s)).toEqual({ all: 2, done: 1, failed: 1, pending: 0 });
     expect(visibleItems(setFilter(s, 'failed')).map((i) => i.path)).toEqual(['/c.pdf']);
@@ -84,11 +85,19 @@ describe('queue', () => {
     expect(s.items[0]).toMatchObject({ status: 'converting', progress: 0.3, error: undefined });
   });
 
-  it('endBatch stops the run without touching items', () => {
+  it('endBatch stops the run without touching waiting items', () => {
     let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf')]), ['/a.pdf']);
     s = endBatch(s);
     expect(s.running).toBe(false);
     expect(s.items[0].status).toBe('pending');
+  });
+
+  it('endBatch leaves no item converting, but a late result still counts', () => {
+    let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf')]), ['/a.pdf']);
+    s = endBatch(applyEvent(s, { event: 'fileStarted', data: { path: '/a.pdf' } }));
+    expect(s.items[0]).toMatchObject({ status: 'failed', error: { kind: 'interrupted' } });
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/a.md', warnings: [] } });
+    expect(s.items[0]).toMatchObject({ status: 'done', error: undefined });
   });
 
   it('failBatch stops the run and fails items that were mid-conversion', () => {
@@ -99,6 +108,19 @@ describe('queue', () => {
     expect(s.items[0]).toMatchObject({ status: 'failed', error: { kind: 'busy' } });
     expect(s.items[1].status).toBe('pending');
     expect(convertiblePaths(s)).toEqual(['/a.pdf', '/b.pdf']);
+  });
+
+  it('converts finished files again only when nothing else is selected', () => {
+    let s = beginBatch(addEntries(emptyQueue(), [entry('/a.pdf'), entry('/b.pdf'), entry('/c.pdf')]), ['/a.pdf', '/b.pdf']);
+    s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/a.md', warnings: [] } });
+    s = applyEvent(s, { event: 'fileFailed', data: { path: '/b.pdf', kind: 'io', message: 'x' } });
+    s = endBatch(s);
+    expect(convertiblePaths(s)).toEqual(['/b.pdf', '/c.pdf']);
+    expect(isReconvert(s)).toBe(false);
+    s = setSelected(setSelected(s, '/b.pdf', false), '/c.pdf', false);
+    expect(convertiblePaths(s)).toEqual(['/a.pdf']);
+    expect(isReconvert(s)).toBe(true);
+    expect(isReconvert(setAllSelected(s, false))).toBe(false);
   });
 
   it('reports selection state and removable paths', () => {
@@ -190,7 +212,7 @@ describe('audio rows', () => {
   });
 
   it('that are unsupported keep the reason for the details', () => {
-    const error = { kind: 'unsupportedOpus' as const, message: 'Opus audio is not supported' };
+    const error = { kind: 'unsupportedAudio' as const, message: 'this audio format is not supported' };
     const s = addEntries(emptyQueue(), [
       { ...audio, supported: false, error },
       { ...audio, path: '/x.xyz', supported: false, error: null },
@@ -203,11 +225,11 @@ describe('audio rows', () => {
 
   it('has details for every finished item with warnings', () => {
     const run = beginBatch(addEntries(emptyQueue(), [audio, { ...audio, path: '/a.pdf', kind: 'pdf' }]), ['/talk.mp3', '/a.pdf']);
-    const finish = (path: string, warnings: string[]) => (s: QueueState) =>
+    const finish = (path: string, warnings: Warning[]) => (s: QueueState) =>
       applyEvent(s, { event: 'fileFinished', data: { path, output: '/o.md', warnings, zip: null } });
     const clean = finish('/a.pdf', [])(finish('/talk.mp3', [])(run));
     expect(clean.items.map(hasDetails)).toEqual([false, false]);
-    const warned = finish('/a.pdf', ['Page 4: x'])(finish('/talk.mp3', ['y'])(run));
+    const warned = finish('/a.pdf', [{ kind: 'pageWithoutText', page: 4 }])(finish('/talk.mp3', [{ kind: 'noSpeech' }])(run));
     expect(warned.items.map(hasDetails)).toEqual([true, true]);
   });
 

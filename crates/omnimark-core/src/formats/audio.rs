@@ -1,20 +1,21 @@
 //! Speech in audio files. The transcriber hears the text; this module lays it out as Markdown.
 
 use crate::audio::{AudioError, AudioErrorKind, Segment, Transcript};
-use crate::detect::is_ogg_opus;
 use crate::error::{ConvertError, Result};
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 pub struct AudioConverter;
 
-const EXTENSIONS: [&str; 5] = ["mp3", "m4a", "wav", "flac", "ogg"];
-const MIME_TYPES: [&str; 5] = [
+const EXTENSIONS: [&str; 8] = ["mp3", "m4a", "m4b", "wav", "flac", "ogg", "oga", "opus"];
+const MIME_TYPES: [&str; 6] = [
     "audio/mpeg",
     "audio/m4a",
     "audio/x-wav",
     "audio/x-flac",
     "audio/ogg",
+    "audio/opus",
 ];
 /// Silence that starts a new paragraph.
 const PAUSE_MS: u64 = 1_500;
@@ -23,10 +24,6 @@ const LONG_PARAGRAPH_MS: u64 = 60_000;
 /// Recordings from this length on get a time in front of every paragraph.
 const TIMES_FROM_MS: u64 = 5 * 60_000;
 const HOUR_MS: u64 = 3_600_000;
-
-pub const TRUNCATED_WARNING: &str =
-    "Some of the audio could not be read; the transcript may be incomplete.";
-pub const NO_SPEECH_WARNING: &str = "No speech was detected.";
 
 impl Converter for AudioConverter {
     fn name(&self) -> &'static str {
@@ -54,12 +51,7 @@ impl Converter for AudioConverter {
         let transcript = audio
             .transcriber
             .transcribe(&input.path, ctx.cancel, ctx.progress)
-            .map_err(|error| match convert_error(error) {
-                ConvertError::UnsupportedAudio if is_ogg_opus(&input.bytes) => {
-                    ConvertError::UnsupportedOpus
-                }
-                error => error,
-            })?;
+            .map_err(convert_error)?;
         let stem = input
             .path
             .file_stem()
@@ -108,10 +100,10 @@ fn render(transcript: &Transcript, stem: &str, no_speech_text: &str) -> Document
     let mut document = Document::new(blocks.join("\n\n"));
     document.title = Some(title);
     if silent {
-        document.warn(NO_SPEECH_WARNING);
+        document.warn(Warning::NoSpeech);
     }
     if transcript.truncated {
-        document.warn(TRUNCATED_WARNING);
+        document.warn(Warning::AudioIncomplete);
     }
     document
 }
@@ -323,10 +315,10 @@ mod tests {
             doc.markdown,
             "# Song \\*1\\*\n\nArtist: A\n\nAlbum: B\n\nKonuşma algılanmadı."
         );
-        assert_eq!(doc.warnings, [NO_SPEECH_WARNING, TRUNCATED_WARNING]);
+        assert_eq!(doc.warnings, [Warning::NoSpeech, Warning::AudioIncomplete]);
         // The gap can be anywhere, so the warning must not promise the text before it is complete.
         assert_eq!(
-            TRUNCATED_WARNING,
+            Warning::AudioIncomplete.to_string(),
             "Some of the audio could not be read; the transcript may be incomplete."
         );
     }
@@ -425,25 +417,6 @@ mod tests {
         assert_eq!(doc.markdown, "# talk\n\nHi.");
         let error = convert(path, None, 10).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::ModelRequired);
-    }
-
-    #[test]
-    fn an_opus_stream_only_the_engine_notices_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.ogg");
-        // Another stream comes first, so the type of the file does not say Opus.
-        let mut bytes = b"OggS".to_vec();
-        bytes.resize(200, 0);
-        bytes.extend_from_slice(b"OpusHead");
-        std::fs::write(&path, bytes).unwrap();
-        let refused = || Fake(Err(AudioError::new(AudioErrorKind::UnsupportedFormat, "x")));
-        let error = convert(path, Some(refused()), 1_000).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::UnsupportedOpus);
-        // The converter for documents gives the same reason (a real Opus file never reaches the engine).
-        let opus =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/opus.opus");
-        let error = convert(opus, None, 1_000_000).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::UnsupportedOpus);
     }
 
     #[test]

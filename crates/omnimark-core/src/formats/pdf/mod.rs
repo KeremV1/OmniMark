@@ -10,10 +10,11 @@ use pdfium_render::prelude::*;
 
 use crate::error::{ConvertError, Result};
 use crate::ocr::{
-    block_plain, from_dynamic, DocumentOcr, OcrImage, DECODE_WARNING, MAX_DECODE_ALLOC,
-    MAX_INPUT_DIMENSION, MAX_OCR_SIDE, NO_PAGE_TEXT,
+    block_plain, from_dynamic, DocumentOcr, OcrImage, MAX_DECODE_ALLOC, MAX_INPUT_DIMENSION,
+    MAX_OCR_SIDE, NO_PAGE_TEXT,
 };
 use crate::registry::{ConvertContext, Converter};
+use crate::warning::Warning;
 use crate::{Document, FileInfo, Input};
 
 use layout::{Glyph, PlacedBlock, Word};
@@ -98,10 +99,6 @@ struct Round {
     page_count: usize,
 }
 
-pub(crate) fn no_text_layer_warning(page: usize) -> String {
-    format!("Page {page} has no text layer (scanned?); enable OCR to read it.")
-}
-
 impl Converter for PdfConverter {
     fn name(&self) -> &'static str {
         "pdf"
@@ -154,7 +151,7 @@ impl PdfConverter {
                 break;
             }
         }
-        result.markdown = render_pages(&pages, ocr.is_some());
+        result.markdown = render_pages(&pages, ocr.is_some(), ctx)?;
         Ok(result)
     }
 }
@@ -215,7 +212,7 @@ fn extract_round(
             if ocr_on {
                 scan = render_scan(&page, result);
             } else {
-                result.warn(no_text_layer_warning(i + 1));
+                result.warn(Warning::PageWithoutText { page: i + 1 });
             }
         } else if ocr_on {
             images = page_images(&page, round_bytes, result);
@@ -253,7 +250,7 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
             continue;
         };
         let (Ok(w), Ok(h)) = (image.width(), image.height()) else {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         };
         let too_big = w <= 0
@@ -262,17 +259,17 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
             || h as u32 > MAX_INPUT_DIMENSION
             || (w as u64) * (h as u64) * 4 > MAX_DECODE_ALLOC;
         if too_big {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         }
         let estimate = (w as usize) * (h as usize) * 4;
         if used > 0 && used.saturating_add(estimate) > budget {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             break;
         }
         used = used.saturating_add(estimate);
         let Ok(bounds) = object.bounds() else {
-            result.warn_once(DECODE_WARNING);
+            result.warn_once(Warning::OcrImagesSkipped);
             continue;
         };
         match image.get_raw_image() {
@@ -281,7 +278,7 @@ fn page_images(page: &PdfPage<'_>, budget: usize, result: &mut Document) -> Vec<
                     images.push((page_height - bounds.top().value, prepared));
                 }
             }
-            Err(_) => result.warn_once(DECODE_WARNING),
+            Err(_) => result.warn_once(Warning::OcrImagesSkipped),
         }
     }
     images.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -300,7 +297,7 @@ fn render_scan(page: &PdfPage<'_>, result: &mut Document) -> Option<OcrImage> {
     {
         Ok(image) => from_dynamic(image),
         Err(_) => {
-            result.warn_once("A scanned page could not be rendered for OCR.");
+            result.warn_once(Warning::ScanNotRendered);
             None
         }
     }
@@ -386,14 +383,17 @@ fn weight_value(weight: PdfFontWeight) -> u32 {
 }
 
 /// Turns the extracted words of all pages into the document Markdown.
-fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
+fn render_pages(pages: &[PageData], ocr_on: bool, ctx: &ConvertContext<'_>) -> Result<String> {
     let all_words: Vec<Word> = pages.iter().flat_map(|p| p.words.iter().cloned()).collect();
     let body = layout::body_size(&all_words);
 
     let forms: Vec<Option<String>> = pages
         .iter()
-        .map(|p| form::extract_form_content(&p.phrases, p.width))
-        .collect();
+        .map(|p| {
+            ctx.check_cancel()?;
+            Ok(form::extract_form_content(&p.phrases, p.width))
+        })
+        .collect::<Result<_>>()?;
     let heading_candidates = pages
         .iter()
         .zip(&forms)
@@ -406,19 +406,26 @@ fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
         let chunks: Vec<String> = pages
             .iter()
             .zip(forms)
-            .map(|(page, form)| match form {
-                Some(content) => content,
-                None => layout::render_text_page(&page.words, body, &heading_sizes, &[]),
+            .map(|(page, form)| {
+                ctx.check_cancel()?;
+                Ok(match form {
+                    Some(content) => content,
+                    None => layout::render_text_page(&page.words, body, &heading_sizes, &[]),
+                })
             })
+            .collect::<Result<_>>()?;
+        let chunks: Vec<String> = chunks
+            .into_iter()
             .filter(|chunk| !chunk.trim().is_empty())
             .collect();
-        return layout::merge_partial_numbering(&chunks.join("\n\n"));
+        return Ok(layout::merge_partial_numbering(&chunks.join("\n\n")));
     }
     let chunks: Vec<String> = pages
         .iter()
         .zip(forms)
         .enumerate()
         .map(|(i, (page, form))| {
+            ctx.check_cancel()?;
             let content = match (&page.scanned, form) {
                 (Some(text), _) => text
                     .as_deref()
@@ -435,14 +442,14 @@ fn render_pages(pages: &[PageData], ocr_on: bool) -> String {
                     layout::render_text_page(&page.words, body, &heading_sizes, &page.blocks)
                 }
             };
-            if content.is_empty() {
+            Ok(if content.is_empty() {
                 format!("## Page {}", i + 1)
             } else {
                 format!("## Page {}\n\n{content}", i + 1)
-            }
+            })
         })
-        .collect();
-    layout::merge_partial_numbering(&chunks.join("\n\n"))
+        .collect::<Result<_>>()?;
+    Ok(layout::merge_partial_numbering(&chunks.join("\n\n")))
 }
 
 #[cfg(test)]
@@ -578,10 +585,7 @@ mod tests {
         .unwrap();
         assert_eq!(doc.markdown, "");
         assert!(!doc.warnings.is_empty());
-        assert_eq!(
-            doc.warnings[0],
-            "Page 1 has no text layer (scanned?); enable OCR to read it."
-        );
+        assert_eq!(doc.warnings[0], Warning::PageWithoutText { page: 1 });
     }
 
     #[test]
@@ -805,7 +809,7 @@ mod tests {
         let doc =
             convert_capped(&converter, &path, engine.clone(), 1, &CancelToken::new()).unwrap();
         assert_eq!(engine.calls(), 1, "only the first image fits");
-        assert!(doc.warnings.contains(&DECODE_WARNING.to_string()));
+        assert!(doc.warnings.contains(&Warning::OcrImagesSkipped));
         let full = Arc::new(MockEngine::default());
         let all = convert_capped(
             &converter,
@@ -815,6 +819,6 @@ mod tests {
             &CancelToken::new(),
         )
         .unwrap();
-        assert!(!all.warnings.contains(&DECODE_WARNING.to_string()));
+        assert!(!all.warnings.contains(&Warning::OcrImagesSkipped));
     }
 }

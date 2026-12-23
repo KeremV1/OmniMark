@@ -20,7 +20,7 @@ export type FileKind =
 export type ErrorKind =
   | 'unsupported'
   | 'unsupportedAudio'
-  | 'unsupportedOpus'
+  | 'unsupportedVideo'
   | 'corrupt'
   | 'encrypted'
   | 'tooLarge'
@@ -32,6 +32,8 @@ export type ErrorKind =
   | 'outOfMemory'
   | 'unsupportedCpu'
   | 'engineFailed'
+  /** Set by the interface: the run ended without a result for the file. */
+  | 'interrupted'
   | 'busy'
   | 'downloadBusy'
   | 'invalidPath';
@@ -143,11 +145,24 @@ export interface ZipInfo {
   skipped: number;
 }
 
+/** What a conversion skipped or changed. The other fields are the values of its text (`warning.rs`). */
+export interface Warning {
+  kind: string;
+  /** English text, for a kind without a translation. */
+  message?: string;
+  count?: number;
+  /** The first files of an archive that `count` is about. */
+  names?: string[];
+  /** For `inFile`: what happened to that file of the archive. */
+  warning?: Warning;
+  [value: string]: unknown;
+}
+
 export type ConvertEvent =
   | { event: 'started'; data: { total: number } }
   | { event: 'fileStarted'; data: { path: string } }
   | { event: 'progress'; data: { path: string; fraction: number } }
-  | { event: 'fileFinished'; data: { path: string; output: string; warnings: string[]; zip?: ZipInfo | null } }
+  | { event: 'fileFinished'; data: { path: string; output: string; warnings: Warning[]; zip?: ZipInfo | null } }
   | { event: 'fileFailed'; data: { path: string; kind: ErrorKind; message: string } }
   | { event: 'fileCancelled'; data: { path: string } }
   | { event: 'finished'; data: { ok: number; failed: number; cancelled: number } };
@@ -156,10 +171,11 @@ export type ConvertEvent =
 export const SUPPORTED_EXTENSIONS = [
   'pdf', 'docx', 'xlsx', 'xlsm', 'xls', 'ods', 'pptx', 'html', 'htm', 'csv', 'txt', 'md', 'markdown', 'json', 'jsonl',
   'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'zip',
-  'mp3', 'm4a', 'wav', 'flac', 'ogg',
+  'mp3', 'm4a', 'm4b', 'wav', 'flac', 'ogg', 'oga', 'opus',
 ];
 
-export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean }> {
+/** `skipped`: files in dropped folders that no converter takes. */
+export function inspectFiles(paths: string[]): Promise<{ entries: FileEntry[]; truncated: boolean; skipped: number }> {
   return invoke('inspect_files', { paths });
 }
 

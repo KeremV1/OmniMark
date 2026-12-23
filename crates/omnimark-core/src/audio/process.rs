@@ -13,6 +13,8 @@ use crate::cancel::CancelToken;
 
 /// Path of the helper, for development and tests.
 pub const HELPER_ENV: &str = "OMNIMARK_AUDIO_HELPER";
+/// Longest line the helper may send.
+const MAX_LINE: u64 = 1024 * 1024;
 const POLL: Duration = Duration::from_millis(100);
 
 /// The bundled name first, then the name `cargo build` produces.
@@ -107,12 +109,28 @@ impl Transcriber for HelperTranscriber {
     }
 }
 
+/// The next line, or `None` at the end. A longer one than the helper ever sends is an error, so a
+/// broken helper cannot fill the memory.
+fn read_line(reader: &mut impl BufRead) -> Option<std::io::Result<String>> {
+    let mut line = String::new();
+    match reader.take(MAX_LINE).read_line(&mut line) {
+        Ok(0) => None,
+        Ok(_) if line.len() as u64 == MAX_LINE && !line.ends_with('\n') => {
+            Some(Err(std::io::Error::other("its reply is too long")))
+        }
+        Ok(_) => Some(Ok(line)),
+        Err(error) => Some(Err(error)),
+    }
+}
+
 /// Reads lines on a thread of their own, so waiting for one never delays a cancel.
 fn read_lines(stdout: impl Read + Send + 'static) -> Receiver<std::io::Result<String>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            if tx.send(line).is_err() {
+        let mut reader = BufReader::new(stdout);
+        while let Some(line) = read_line(&mut reader) {
+            let failed = line.is_err();
+            if tx.send(line).is_err() || failed {
                 break;
             }
         }
@@ -229,6 +247,13 @@ mod tests {
     fn the_helpers_own_errors_keep_their_kind() {
         let (result, _) = run(r#"{"type":"error","kind":"cpu","message":"no AVX2"}"#);
         assert_eq!(kind(result), AudioErrorKind::Cpu);
+    }
+
+    #[test]
+    fn an_endless_reply_is_an_error() {
+        let endless = std::io::repeat(b'x');
+        let result = collect(read_lines(endless), &CancelToken::new(), &|_| {});
+        assert_eq!(kind(result), AudioErrorKind::Helper);
     }
 
     #[test]

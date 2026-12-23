@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::audio::AudioOptions;
 use crate::ocr::{OcrEngine, OcrLanguage};
+use crate::warning::Warning;
 
 /// Files larger than this are rejected with `ConvertError::TooLarge`.
 pub const DEFAULT_MAX_FILE_SIZE: u64 = 500 * 1024 * 1024;
@@ -12,7 +13,7 @@ pub struct Document {
     pub markdown: String,
     pub title: Option<String>,
     /// Content that was skipped or degraded; shown to the user.
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Warning>,
 }
 
 impl Document {
@@ -23,14 +24,14 @@ impl Document {
         }
     }
 
-    pub fn warn(&mut self, message: impl Into<String>) {
-        self.warnings.push(message.into());
+    pub fn warn(&mut self, warning: Warning) {
+        self.warnings.push(warning);
     }
 
-    /// Adds `message` unless the document already carries it.
-    pub fn warn_once(&mut self, message: &str) {
-        if !self.warnings.iter().any(|w| w == message) {
-            self.warnings.push(message.to_string());
+    /// Adds `warning` unless the document already carries it.
+    pub fn warn_once(&mut self, warning: Warning) {
+        if !self.warnings.contains(&warning) {
+            self.warnings.push(warning);
         }
     }
 }

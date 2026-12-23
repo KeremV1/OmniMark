@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import { modKeyLabel } from '../platform';
-import { convertiblePaths, counts, type Filter } from '../queue';
+import { convertiblePaths, counts, type Filter, isReconvert } from '../queue';
 import { modelName } from './audiomodel';
 import type { Actions, View } from './context';
 import { h, keepFocus, setText } from './dom';
@@ -71,9 +71,9 @@ export function createFooter(actions: Actions): Footer {
         btn.setAttribute('aria-pressed', String(view.queue.filter === f));
       }
       const n = convertiblePaths(view.queue).length;
-      setText(create, t('action.convertCount', { n }));
+      setText(create, t(isReconvert(view.queue) ? 'action.reconvertCount' : 'action.convertCount', { n }));
       create.disabled = n === 0 || view.queue.running || view.audio.updating !== null;
-      cancel.hidden = !view.queue.running;
+      keepFocus(el, () => (cancel.hidden = !view.queue.running), [create, ...buttons.map((b) => b.btn)]);
       const notice = footerNotice(view);
       const download = view.audio.download;
       const showNotices = () => {
