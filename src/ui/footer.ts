@@ -1,8 +1,9 @@
 import { t } from '../i18n';
 import { modKeyLabel } from '../platform';
 import { convertiblePaths, counts, type Filter } from '../queue';
+import { modelName } from './audiomodel';
 import type { Actions, View } from './context';
-import { h, setText } from './dom';
+import { h, keepFocus, setText } from './dom';
 import { updateNotice } from './update';
 
 export interface Footer {
@@ -40,11 +41,22 @@ export function createFooter(actions: Actions): Footer {
   }) as HTMLButtonElement;
   const updateEl = h('div', { class: 'update-notice', role: 'status', hidden: true }, updateText, updateButton);
 
+  const downloadText = h('span', { class: 'download-text', id: 'footer-download' });
+  const downloadPercent = h('span', { class: 'pct' });
+  const downloadBar = h('progress', { max: 100, value: 0, 'aria-labelledby': 'footer-download' }) as HTMLProgressElement;
+  const downloadStop = h(
+    'button',
+    { class: 'btn btn-small', type: 'button', 'aria-label': t('ocr.downloadCancel'), title: t('ocr.downloadCancel'), onclick: () => actions.stopAudioDownload() },
+    t('action.stop'),
+  );
+  const downloadEl = h('div', { class: 'download-notice', hidden: true }, downloadText, downloadBar, downloadPercent, downloadStop);
+
   const filters = h('div', { class: 'filters', role: 'group', 'aria-label': t('filter.label') }, ...buttons.map((b) => b.btn));
   const el = h(
     'footer',
     { class: 'footer' },
     filters,
+    downloadEl,
     updateEl,
     h('div', { class: 'footer-actions' }, cancel, create),
   );
@@ -63,7 +75,19 @@ export function createFooter(actions: Actions): Footer {
       create.disabled = n === 0 || view.queue.running;
       cancel.hidden = !view.queue.running;
       const notice = updateNotice(view.update);
-      updateEl.hidden = notice === null;
+      const download = view.audio.download;
+      keepFocus(el, () => (downloadEl.hidden = download === null), [create, ...buttons.map((b) => b.btn)]);
+      el.classList.toggle('has-download', download !== null);
+      if (download) {
+        const label = t('audio.downloading', { model: modelName(download.model) });
+        const percent = t('status.percent', { n: download.percent });
+        setText(downloadText, label);
+        downloadEl.title = `${label} (${percent})`;
+        downloadBar.value = download.percent;
+        setText(downloadPercent, percent);
+      }
+      // Installing an update restarts the app, which would end the download.
+      updateEl.hidden = notice === null || (download !== null && !notice.busy);
       if (notice) {
         setText(updateText, t(notice.textKey, { version: notice.version }));
         setText(updateButton, t(notice.buttonKey));

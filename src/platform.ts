@@ -22,6 +22,11 @@ export function formatBytes(n: number, lang: Lang): string {
   return `${text} ${units[unit]}`;
 }
 
+/** "12,2 MB" (tr) or "12.2 MB" (en): decimal megabytes with one decimal. */
+export function formatMegabytes(bytes: number, lang: Lang): string {
+  return `${new Intl.NumberFormat(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(bytes / 1_000_000)} MB`;
+}
+
 export function fileName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;

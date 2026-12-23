@@ -1,4 +1,5 @@
 import type { Settings } from '../api';
+import type { AudioState } from '../audio';
 import type { Filter, QueueState } from '../queue';
 import type { UpdateState } from '../updater';
 
@@ -17,6 +18,8 @@ export interface View {
   dragging: boolean;
   /** A newer release was found (shown in the footer). */
   update: UpdateState | null;
+  /** Speech models and their download. */
+  audio: AudioState;
 }
 
 /** What the UI modules may ask for; implemented in `main.ts`. */
@@ -40,6 +43,9 @@ export interface Actions {
   dismissFirstRun(): void;
   openOutputDir(): void;
   openSettings(): void;
+  /** Opens the speech model choice for the audio item at `path`. */
+  chooseAudioModel(path: string): void;
+  stopAudioDownload(): void;
   /** Downloads and installs the pending update, then restarts. */
   installUpdate(): void;
   dismissNotice(): void;

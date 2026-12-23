@@ -1,17 +1,24 @@
 import {
   type AppError,
+  audioStatus,
   cancel,
+  cancelDownload,
   convert,
+  type ConvertEvent,
+  deleteAudioModel,
+  downloadAudioModel,
   getSettings,
   inspectFiles,
   openOutputDir,
   pickFiles,
   pickFolder,
   reveal,
+  setAudioModel,
   type Settings,
   setSettings,
 } from './api';
-import { hasMessage, loadLang, type MessageKey, resolveLang, t } from './i18n';
+import { createAudioStore, initialAudioState } from './audio';
+import { loadLang, resolveLang, t } from './i18n';
 import {
   addEntries,
   applyEvent,
@@ -23,13 +30,17 @@ import {
   removablePaths,
   removePaths,
   setAllSelected,
+  setAudioReady,
   setFilter,
   setSelected,
+  startablePaths,
 } from './queue';
 import type { Actions, View } from './ui/context';
 import { findUpdate, installUpdate, shouldCheckForUpdates } from './updater';
+import { audioErrorText, openAudioModelDialog } from './ui/audiomodel';
 import { openDetailsDialog } from './ui/details';
 import { createDropzone, listenDragDrop } from './ui/dropzone';
+import { errorText, isAppError } from './ui/errors';
 import { createFirstRun } from './ui/firstrun';
 import { createFooter } from './ui/footer';
 import { createList } from './ui/list';
@@ -59,19 +70,8 @@ let view: View = {
   notice: null,
   dragging: false,
   update: null,
+  audio: initialAudioState(),
 };
-
-function isAppError(e: unknown): e is AppError {
-  return typeof e === 'object' && e !== null && 'kind' in e && 'message' in e;
-}
-
-function errorText(e: unknown): string {
-  if (isAppError(e)) {
-    const key = `error.${e.kind}` as MessageKey;
-    return hasMessage(key) ? t(key) : t('error.generic');
-  }
-  return t('error.generic');
-}
 
 /** Loads the chosen locale (English until it arrives or if it fails) and tags the document. */
 async function applyLanguage(settings: Settings): Promise<void> {
@@ -80,13 +80,28 @@ async function applyLanguage(settings: Settings): Promise<void> {
   document.documentElement.lang = lang;
 }
 
-type Ui = { update(view: View): void; listHasFocus(): boolean; closeMenu(): boolean; destroy(): void };
+type Ui = { update(view: View): void; listHasFocus(): boolean; focusRow(path: string): void; closeMenu(): boolean; destroy(): void };
 let ui: Ui | null = null;
 
 function setView(next: Partial<View>): void {
   view = { ...view, ...next };
   ui?.update(view);
 }
+
+const audio = createAudioStore(
+  {
+    status: audioStatus,
+    download: downloadAudioModel,
+    cancelDownload,
+    select: setAudioModel,
+    remove: deleteAudioModel,
+  },
+  (error) => setView({ notice: { tone: 'error', text: audioErrorText(error) } }),
+);
+audio.subscribe((state) => {
+  const queue = state.status === view.audio.status ? view.queue : setAudioReady(view.queue, state.status?.active != null);
+  setView({ audio: state, queue });
+});
 
 function addPaths(paths: string[]): void {
   inspectFiles(paths)
@@ -99,15 +114,23 @@ function addPaths(paths: string[]): void {
     .catch(actions.fail);
 }
 
-function convertPaths(paths: string[]): void {
+function onConvertEvent(event: ConvertEvent): void {
+  setView({ queue: applyEvent(view.queue, event) });
+  if (event.event === 'fileFailed' && event.data.kind === 'modelRequired') void audio.refresh();
+}
+
+function convertPaths(requested: string[]): void {
+  const paths = startablePaths(view.queue, requested);
   if (paths.length === 0 || view.queue.running) return;
   setView({ queue: beginBatch(view.queue, paths), notice: null });
-  convert(paths, (event) => setView({ queue: applyEvent(view.queue, event) }))
+  audio.setConverting(true);
+  convert(paths, t('audio.noSpeech'), onConvertEvent)
     .then(() => setView({ queue: endBatch(view.queue) }))
     .catch((err: unknown) => {
       const error: AppError = isAppError(err) ? err : { kind: 'io', message: String(err) };
       setView({ queue: failBatch(view.queue, error), notice: { tone: 'error', text: errorText(err) } });
-    });
+    })
+    .finally(() => audio.setConverting(false));
 }
 
 const actions: Actions = {
@@ -166,7 +189,16 @@ const actions: Actions = {
     openOutputDir().catch(actions.fail);
   },
   openSettings() {
-    openSettingsDialog({ settings: view.settings, onSave: saveSettings, describeError: errorText });
+    openSettingsDialog({ settings: view.settings, onSave: saveSettings, describeError: errorText, audio });
+  },
+  chooseAudioModel(path) {
+    openAudioModelDialog(audio, () => {
+      // The button that opened the dialog is gone once a model is installed.
+      if (document.activeElement === document.body) ui?.focusRow(path);
+    });
+  },
+  stopAudioDownload() {
+    void audio.stop();
   },
   installUpdate() {
     const current = view.update;
@@ -264,6 +296,7 @@ function mount(): void {
       firstRun.update(v);
     },
     listHasFocus: () => list.hasFocus(),
+    focusRow: (path) => list.focusRow(path),
     closeMenu: () => list.closeMenu(),
     destroy: () => list.destroy(),
   };
@@ -285,6 +318,7 @@ async function boot(): Promise<void> {
   }
   await applyLanguage(view.settings);
   mount();
+  void audio.refresh();
 
   installShortcuts({
     addFiles: () => actions.addFiles(),

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { OcrStatus } from '../api';
 import { loadLang, t, zipSummaryLabel } from '../i18n';
-import { formatMegabytes, ocrStatusLines, setDialogError, ZIP_OUTPUTS } from './settings';
+import { formatMegabytes } from '../platform';
+import { ocrStatusLines, setDialogError, ZIP_OUTPUTS } from './settings';
 
 describe('settings dialog error line', () => {
   it('shows the message inside the dialog and hides it again on success', () => {

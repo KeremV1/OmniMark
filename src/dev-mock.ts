@@ -3,12 +3,15 @@
  * `import.meta.env.DEV && !('__TAURI_INTERNALS__' in window)`, so it never ships.
  *
  * `?scenario=` picks a screen for screenshots: `queue` (default), `empty`, `drag`,
- * `idle` (files added, nothing converted), `preview`, `settings`, `details`, `menu`.
+ * `idle` (files added, nothing converted), `preview`, `settings`, `details`, `menu`,
+ * `settings-audio` (scrolled to the audio section), `audio` (a row needs a speech model),
+ * `audio-model` (its choice dialog), `audio-download` (download running, dialog closed),
+ * `audio-dialog` (download running in the dialog), `audio-failed` (download failed in the dialog).
  * `&lang=en|tr|ru|de|es|fr|pt-BR` forces the UI language.
  */
 import type { Channel } from '@tauri-apps/api/core';
 import { mockConvertFileSrc, mockIPC, mockWindows } from '@tauri-apps/api/mocks';
-import type { ConvertEvent, DownloadEvent, FileEntry, OcrStatus, Settings } from './api';
+import type { AudioModel, AudioStatus, ConvertEvent, DownloadEvent, FileEntry, OcrStatus, Settings } from './api';
 import { isLang } from './i18n';
 import type { Actions } from './ui/context';
 
@@ -22,6 +25,7 @@ const SAMPLES: FileEntry[] = [
   { path: `${DIR}\\ofis-fotoğrafı.jpg`, name: 'ofis-fotoğrafı.jpg', kind: 'image', size: 1_258_291, supported: true },
   { path: `${DIR}\\Sözleşme taslağı.docx`, name: 'Sözleşme taslağı.docx', kind: 'word', size: 56_320, supported: true },
   { path: `${DIR}\\Proje dosyaları.zip`, name: 'Proje dosyaları.zip', kind: 'zip', size: 4_194_304, supported: true },
+  { path: `${DIR}\\Toplantı kaydı.m4a`, name: 'Toplantı kaydı.m4a', kind: 'audio', size: 21_390_950, supported: true },
 ];
 
 const SAMPLE_MARKDOWN = `# Yıllık rapor 2026
@@ -50,6 +54,7 @@ Ayrıntılar için https://example.com/rapor adresine bakın.
 <script>alert('bu metin olarak görünmeli')</script>
 `;
 
+const startScenario = new URLSearchParams(location.search).get('scenario') ?? 'queue';
 const forcedLang = new URLSearchParams(location.search).get('lang');
 let settings: Settings = {
   outputDir: OUT,
@@ -57,7 +62,7 @@ let settings: Settings = {
   workers: 2,
   language: forcedLang && isLang(forcedLang) ? forcedLang : 'auto',
   ocr: { enabled: false },
-  onboarded: new URLSearchParams(location.search).get('scenario') !== 'firstrun',
+  onboarded: startScenario !== 'firstrun',
   zipOutput: 'folder',
   checkUpdates: true,
 };
@@ -138,6 +143,37 @@ async function fakeDownload(channel: Channel<DownloadEvent>): Promise<void> {
   channel.onmessage({ event: cancelDownload ? 'cancelled' : 'finished' } as DownloadEvent);
 }
 
+const AUDIO_SIZES: Record<AudioModel, number> = { standard: 190_085_487, advanced: 574_041_195 };
+let installed: AudioModel[] = startScenario.startsWith('audio') ? [] : ['standard'];
+let activeModel: AudioModel | null = installed[0] ?? null;
+
+function audioStatus(): AudioStatus {
+  const models = (['standard', 'advanced'] as const).map((model) => ({ model, sizeBytes: AUDIO_SIZES[model], installed: installed.includes(model) }));
+  return { models, active: activeModel };
+}
+
+async function fakeAudioDownload(model: AudioModel, channel: Channel<DownloadEvent>): Promise<void> {
+  cancelDownload = false;
+  const total = AUDIO_SIZES[model];
+  for (let percent = 0; percent <= 100; percent += 2) {
+    channel.onmessage({ event: 'progress', data: { downloaded: Math.ceil((total * percent) / 100), total } });
+    if (startScenario === 'audio-failed' && percent === 10) {
+      channel.onmessage({ event: 'failed', data: { kind: 'diskSpace', message: `not enough disk space: ${total} bytes needed, 1024 available`, neededBytes: total } });
+      return;
+    }
+    await wait(40);
+    // Stays there so screenshots show a running download.
+    while (percent === 42 && (startScenario === 'audio-download' || startScenario === 'audio-dialog') && !cancelDownload) await wait(100);
+    if (cancelDownload) {
+      channel.onmessage({ event: 'cancelled' });
+      return;
+    }
+  }
+  installed = [...installed, model];
+  activeModel = model;
+  channel.onmessage({ event: 'finished' });
+}
+
 const OCR_STATUS: OcrStatus = {
   engine: 'ocrs',
   ready: false,
@@ -188,6 +224,17 @@ export function installDevMock(): void {
           return OCR_STATUS;
         case 'download_ocr_models':
           return fakeDownload(args.onEvent as Channel<DownloadEvent>);
+        case 'audio_status':
+          return audioStatus();
+        case 'download_audio_model':
+          return fakeAudioDownload(args.model as AudioModel, args.onEvent as Channel<DownloadEvent>);
+        case 'set_audio_model':
+          activeModel = args.model as AudioModel;
+          return audioStatus();
+        case 'delete_audio_model':
+          installed = installed.filter((m) => m !== args.model);
+          if (activeModel === args.model) activeModel = installed[0] ?? null;
+          return audioStatus();
         case 'cancel_download':
           cancelDownload = true;
           return null;
@@ -204,7 +251,7 @@ export function installDevMock(): void {
 }
 
 export function runScenario(actions: Actions): void {
-  const scenario = new URLSearchParams(location.search).get('scenario') ?? 'queue';
+  const scenario = startScenario;
   if (scenario === 'empty') return;
   if (scenario === 'drag') {
     actions.setDragging(true);
@@ -218,6 +265,16 @@ export function runScenario(actions: Actions): void {
   setTimeout(() => {
     if (scenario === 'preview') actions.openPreview(SAMPLES[0].path);
     if (scenario === 'settings') actions.openSettings();
+    if (scenario === 'settings-audio') {
+      actions.openSettings();
+      document.querySelector('.speech')?.scrollIntoView({ block: 'center' });
+    }
+    if (scenario.startsWith('audio-')) actions.chooseAudioModel(SAMPLES[6].path);
+    const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+    if (scenario === 'audio-download' || scenario === 'audio-dialog' || scenario === 'audio-failed') {
+      setTimeout(() => dialog?.querySelector<HTMLButtonElement>('button[type=submit]')?.click(), 100);
+    }
+    if (scenario === 'audio-download') setTimeout(() => dialog?.close(), 200);
     if (scenario === 'details') actions.showDetails(SAMPLES[4].path);
     if (scenario === 'menu') document.querySelectorAll<HTMLButtonElement>('.row:not(.row-head) .btn-icon')[0]?.click();
   }, 600);

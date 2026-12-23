@@ -11,10 +11,13 @@ import {
   removablePaths,
   removePaths,
   selectionState,
+  needsModel,
   setAllSelected,
+  setAudioReady,
   setFilter,
   previewable,
   setSelected,
+  startablePaths,
   visibleItems,
 } from './queue';
 import type { FileEntry } from './api';
@@ -133,5 +136,59 @@ describe('zip rows', () => {
     s = applyEvent(s, { event: 'fileFinished', data: { path: '/a.pdf', output: '/out/a.md', warnings: [], zip: null } });
     expect(previewable(s.items[0]!)).toBe(true);
     expect(s.items[0]!.zip).toBeUndefined();
+  });
+});
+
+describe('audio rows', () => {
+  const audio: FileEntry = { path: '/talk.mp3', name: 'talk.mp3', kind: 'audio', size: 10, supported: true };
+  const mixed = () => addEntries(emptyQueue(), [audio, entry('/a.pdf')]);
+
+  it('wait for a model while other files convert', () => {
+    const s = mixed();
+    expect(needsModel(s, s.items[0]!)).toBe(true);
+    expect(needsModel(s, s.items[1]!)).toBe(false);
+    expect(convertiblePaths(s)).toEqual(['/a.pdf']);
+    expect(startablePaths(s, ['/talk.mp3', '/a.pdf'])).toEqual(['/a.pdf']);
+    expect(counts(s)).toEqual({ all: 2, done: 0, failed: 0, pending: 2 });
+  });
+
+  it('become ordinary pending rows when a model arrives, without starting', () => {
+    const s = setAudioReady(mixed(), true);
+    expect(needsModel(s, s.items[0]!)).toBe(false);
+    expect(s.items[0]).toMatchObject({ status: 'pending', selected: true });
+    expect(s.running).toBe(false);
+    expect(convertiblePaths(s)).toEqual(['/talk.mp3', '/a.pdf']);
+  });
+
+  it('go back to waiting when the backend finds no model', () => {
+    let s = beginBatch(setAudioReady(mixed(), true), ['/talk.mp3', '/a.pdf']);
+    s = applyEvent(s, { event: 'fileStarted', data: { path: '/talk.mp3' } });
+    s = applyEvent(s, { event: 'fileFailed', data: { path: '/talk.mp3', kind: 'modelRequired', message: 'x' } });
+    expect(s.items[0]).toMatchObject({ status: 'pending', progress: 0, selected: true, error: undefined });
+    expect(needsModel(s, s.items[0]!)).toBe(true);
+    expect(counts(s).failed).toBe(0);
+    s = applyEvent(s, { event: 'finished', data: { ok: 1, failed: 1, cancelled: 0 } });
+    expect(convertiblePaths(s)).toEqual(['/a.pdf']);
+  });
+
+  it('keep other failures, which cannot be retried without a model', () => {
+    let s = beginBatch(setAudioReady(mixed(), true), ['/talk.mp3']);
+    s = applyEvent(s, { event: 'fileFailed', data: { path: '/talk.mp3', kind: 'modelUnusable', message: 'x' } });
+    expect(s.items[0]!.status).toBe('failed');
+    expect(startablePaths(s, ['/talk.mp3'])).toEqual(['/talk.mp3']);
+    s = setAudioReady(s, false);
+    expect(needsModel(s, s.items[0]!)).toBe(false);
+    expect(startablePaths(s, ['/talk.mp3'])).toEqual([]);
+  });
+
+  it('ask for a model again when a cancelled one lost it', () => {
+    let s = beginBatch(setAudioReady(mixed(), true), ['/talk.mp3']);
+    s = setAudioReady(applyEvent(s, { event: 'fileCancelled', data: { path: '/talk.mp3' } }), false);
+    expect(needsModel(s, s.items[0]!)).toBe(true);
+  });
+
+  it('that are unsupported never ask for a model', () => {
+    const s = addEntries(emptyQueue(), [{ ...audio, supported: false }]);
+    expect(needsModel(s, s.items[0]!)).toBe(false);
   });
 });
