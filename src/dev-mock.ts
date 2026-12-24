@@ -19,39 +19,39 @@ const DIR = 'C:\\Users\\alex\\Documents\\Reports';
 const OUT = 'C:\\Users\\alex\\Documents\\OmniMark';
 
 const SAMPLES: FileEntry[] = [
-  { path: `${DIR}\\Yıllık rapor 2026.pdf`, name: 'Yıllık rapor 2026.pdf', kind: 'pdf', size: 2_516_582, supported: true },
-  { path: `${DIR}\\Ürün yol haritası sunumu.pptx`, name: 'Ürün yol haritası sunumu.pptx', kind: 'powerPoint', size: 8_493_465, supported: true },
-  { path: `${DIR}\\Bütçe 2027.xlsx`, name: 'Bütçe 2027.xlsx', kind: 'excel', size: 184_320, supported: true },
-  { path: `${DIR}\\ofis-fotoğrafı.jpg`, name: 'ofis-fotoğrafı.jpg', kind: 'image', size: 1_258_291, supported: true },
-  { path: `${DIR}\\Sözleşme taslağı.docx`, name: 'Sözleşme taslağı.docx', kind: 'word', size: 56_320, supported: true },
-  { path: `${DIR}\\Proje dosyaları.zip`, name: 'Proje dosyaları.zip', kind: 'zip', size: 4_194_304, supported: true },
-  { path: `${DIR}\\Toplantı kaydı.m4a`, name: 'Toplantı kaydı.m4a', kind: 'audio', size: 21_390_950, supported: true },
+  { path: `${DIR}\\Annual report 2026.pdf`, name: 'Annual report 2026.pdf', kind: 'pdf', size: 2_516_582, supported: true },
+  { path: `${DIR}\\Product roadmap.pptx`, name: 'Product roadmap.pptx', kind: 'powerPoint', size: 8_493_465, supported: true },
+  { path: `${DIR}\\Budget 2027.xlsx`, name: 'Budget 2027.xlsx', kind: 'excel', size: 184_320, supported: true },
+  { path: `${DIR}\\office-photo.jpg`, name: 'office-photo.jpg', kind: 'image', size: 1_258_291, supported: true },
+  { path: `${DIR}\\Draft contract.docx`, name: 'Draft contract.docx', kind: 'word', size: 56_320, supported: true },
+  { path: `${DIR}\\Project files.zip`, name: 'Project files.zip', kind: 'zip', size: 4_194_304, supported: true },
+  { path: `${DIR}\\Team meeting.m4a`, name: 'Team meeting.m4a', kind: 'audio', size: 21_390_950, supported: true },
 ];
 
-const SAMPLE_MARKDOWN = `# Yıllık rapor 2026
+const SAMPLE_MARKDOWN = `# Annual report 2026
 
-Bu rapor, şirketin 2026 yılı faaliyetlerini ve **temel göstergelerini** özetler.
+This report sums up the company's work in 2026 and its **key figures**.
 
-## Öne çıkanlar
+## Highlights
 
-- Gelir bir önceki yıla göre %18 arttı.
-- Yeni iki bölge ofisi açıldı.
-- Müşteri memnuniyeti 4,6 / 5 oldu.
+- Revenue grew by 18% over the previous year.
+- Two new regional offices opened.
+- Customer satisfaction reached 4.6 / 5.
 
-## Çeyrek sonuçları
+## Quarterly results
 
-| Çeyrek | Gelir (milyon ₺) | Değişim |
+| Quarter | Revenue ($ million) | Change |
 |---|---:|---:|
-| Q1 | 42,1 | +12% |
-| Q2 | 47,8 | +15% |
-| Q3 | 51,3 | +19% |
-| Q4 | 58,0 | +24% |
+| Q1 | 42.1 | +12% |
+| Q2 | 47.8 | +15% |
+| Q3 | 51.3 | +19% |
+| Q4 | 58.0 | +24% |
 
-> Rakamlar denetlenmemiş ön sonuçlardır.
+> These figures are preliminary and unaudited.
 
-Ayrıntılar için https://example.com/rapor adresine bakın.
+See https://example.com/report for details.
 
-<script>alert('bu metin olarak görünmeli')</script>
+<script>alert('this must show as text')</script>
 `;
 
 const startScenario = new URLSearchParams(location.search).get('scenario') ?? 'queue';
@@ -210,13 +210,13 @@ export function installDevMock(): void {
             totalBytes: 5_033_165,
             shownBytes: 65_300,
             headings: [
-              { level: 1, text: 'Yıllık rapor 2026', inPreview: true },
-              { level: 2, text: 'Öne çıkanlar', inPreview: true },
-              { level: 2, text: 'Çeyrek sonuçları', inPreview: true },
-              { level: 2, text: 'Bölge ofisleri', inPreview: false },
-              { level: 3, text: 'İstanbul', inPreview: false },
-              { level: 3, text: 'Ankara', inPreview: false },
-              { level: 2, text: 'Ekler', inPreview: false },
+              { level: 1, text: 'Annual report 2026', inPreview: true },
+              { level: 2, text: 'Highlights', inPreview: true },
+              { level: 2, text: 'Quarterly results', inPreview: true },
+              { level: 2, text: 'Regional offices', inPreview: false },
+              { level: 3, text: 'London', inPreview: false },
+              { level: 3, text: 'Berlin', inPreview: false },
+              { level: 2, text: 'Appendix', inPreview: false },
             ],
             headingsTruncated: true,
           };
